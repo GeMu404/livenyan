@@ -131,7 +131,8 @@ fn memo_line_step(chars: &[char], cursor: usize, dir: i32) -> usize {
     }
 }
 
-const VIDEO_EXTS: &[&str] = &[".wmv"];
+/// GaleX anim precocinado primero (piso portable); WMV vía ffmpeg CLI si hace falta.
+const VIDEO_EXTS: &[&str] = &[".gal", ".wmv"];
 
 /// Eventos hacia el host (audio, vídeo…).
 #[derive(Debug, Clone)]

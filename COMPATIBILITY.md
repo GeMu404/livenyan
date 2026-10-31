@@ -81,7 +81,7 @@ Ids: `src/lsb/names.rs`. Parse: `src/lsb/mod.rs`.
 | 7 | Wait | `ok` / `no confirmado` | Espera tiempo / cond | Implementado; Wait 0 edge | Comentarios en `step_wait` |
 | 8–10 | BoxNew / ImgNew / MesNew | `ok` / `no confirmado` | Crear componentes | `step_obj_new`. Recrear un visual conserva el anterior como `nombre_2` (manual calla; pista livemaker_player `16DA58`). Imagen y tile: `PR_BRIGHTNESS` 0 igual, 255 blanco, -255 negro | `graphic.html` 明るさ |
 | 11 | Timer | `ok` | Temporizador | Timers + eventos | |
-| 12 | Movie | `ok` / `partial` | Vídeo | ffmpeg; decode **nativo** (I1) | Manual size; **interpretación** latencia |
+| 12 | Movie | `ok` / `partial` | Vídeo | GaleX anim si magic/stem `.gal` (piso); si no ffmpeg CLI; decode **nativo** (I1, I17) | Manual size; **interpretación** latencia/port |
 | 13 | Flip | `partial` | 表/裏 + wipe | `FL_OUT`/`FL_STAY` según `graphic.html`. Padre `BACKSURFACE` nace en 裏. Targets vacío: `FL_STAY` intercambia superficies; `FL_OUT` superpone 裏. `Delete` borra 裏. Mensajes y sus padres no cambian de superficie si targets vacío (**I12**). FL_OUT sin Delete → `back`; **experimento** (H3) MESOFF/FACE→再生中: `SetProp VISIBLE=1` desarchiva. NONE/FADE; WHITE/BLACK/FLASH overlay (I7); recortes de I6, incluida la máscara; mosaico y wipes de píxel en fade (I6) | `graphic.html` / novel MESOFF. Pista de superficies: port Android livenyan y retrom; cerrado con el manual |
 | 14 | Calc | `ok` | Evaluar expresión | | |
 | 15–16 | VarNew / VarDel | `ok` | Vars + Scope | Scope 0\|3 → globals; 1\|2 locals | Reset conserva scope 3 |
@@ -92,7 +92,7 @@ Ids: `src/lsb/names.rs`. Parse: `src/lsb/mod.rs`.
 | 22 | ClrHist | `ok` | Limpiar historial | | |
 | 23 | Cinema | `partial` / `no confirmado` | LiveCinema / LiveMotion | LCM/LMT de imágenes: cada clip dura lo que marca el archivo (60 fps). `CHANGECG … REPEAT` no rebobina al primer clip: los anteriores se ven una vez y el último GAL sigue con las duraciones del propio archivo. Un LCM de texto sí repite la línea entera. Predecesor hacia adelante y sonidos en `(after, through]`. `.lmt` usa el mismo layout (`graphic.html` SOURCE de moción). SOURCE `.lmt` ignora ALPHA, zoom, centro, brillo y coordenadas de zoom del host (`graphic.html` / `interface.html` / `text.html`). Un Cinema con SOURCE `.lmt` entra en la misma regla: **no confirmado**. `PR_FLIPH`/`PR_FLIPV` y `PR_ANGLE`/`PR_FLOATANGLE` se dibujan alrededor de `PR_OFFSET*` (`graphic.html`). El sentido horario es el de SDL: **no confirmado**. `PR_CLIP*` recorta el componente y sus hijos; ancho o alto 0 deja el recorte apagado (`graphic.html`). El origen relativo al componente es **no confirmado**. `PR_INDEX` elige el frame GAL (0～, `graphic.html`). `PR_PAUSED` / `PR_ANIPAUSED` congelan el reloj del GAL y del cinema (`graphic.html`). El clip LCM rota en grados y recorta la fuente (pista livemaker_player; **no confirmado**). Sin archivo usable, placeholder en ms | `graphic.html` PR_REPEAT / SOURCE; **experimento** test2. Pistas: livemaker_player `lcm.md` / `lmt.md` / `cinema.md` |
 | 24 | Caption | `ok` | Caption | | |
-| 25–26 | Menu / MenuClose | `ok` / `partial` | Menús | El script sigue tras el comando (SetCheck, Flip). El menú queda modal hasta cerrarlo; el clic dispara ONSELECT en el acto | interface.html |
+| 25–26 | Menu / MenuClose | `ok` / `partial` | Menús | El script sigue tras el comando (SetCheck, Flip). El menú queda modal hasta cerrarlo; el clic dispara ONSELECT en el acto. `PR_IGNOREMOUSE` deja pasar el clic al panel. El texto se dibuja en el orden de la escena: un hermano con más prioridad (el deslizador) queda encima | interface.html; `graphic.html` マウス透過 |
 | 27 | Comment | `ok` | Ignorar | | |
 | 28 | TextClr | `ok` | Vaciar texto caja | | |
 | 29 | CallHist | `ok` | Volcar historial | | |
@@ -169,6 +169,7 @@ Diseño estable: **no** son bugs ni “hasta que haya 1:1”.
 | I14 | Texto de contorno al agrandar | Raster a `FONTHEIGHT` y estirar el framebuffer | El target de escena es el letterbox en píxeles. El texto de contorno se rasteriza a ese tamaño y se copia en coords lógicas (el estirado queda 1:1). `.lft` no se agranda. `scale_filter=native` se queda a 1×. SaveScreen baja el target a lógico con nearest | `text.html` (`フォントの高さ`). Ume/TTF se ve suave en ventana grande; Native deja un solo escalado externo |
 | I15 | Idle tras clic | El idle del cuadro sondea `@RClick` al volver el handler | Si el idle del inicio del frame no corrió porque había un evento, se dispara otra vez antes de borrar el flanco | Sin eso el menú de botón derecho abre y el mismo clic avanza el texto. Pista: port Android de livenyan |
 | I16 | MIDI | Mapper Win32 / DLS del sistema | Sintetizador propio (seno + ruido en el canal 10). `@MidiPort` / `@MidiPorts` exponen un solo puerto `livenyan` | Linux no tiene el mapper ni `gm.dls`. El timbre no es el de Windows |
+| I17 | Movie backends | Solo WMV + proceso `ffmpeg` | Dispatcher: GaleX multi-frame+delays (sin `Command`) o ffmpeg CLI si el host lo tiene; al resolver asset se prefiere `{stem}.gal` | Desktop sin PATH; scripts siguen apuntando a `.wmv` |
 
 ## Huecos / temporales (ejecución posible, deuda o duda)
 
