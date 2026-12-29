@@ -18,6 +18,21 @@ pub fn is_surface_parent(parent: &str) -> bool {
     parent.is_empty() || parent == ROOT || is_backsurface_parent(parent)
 }
 
+fn is_visual_kind(kind: Kind) -> bool {
+    !matches!(kind, Kind::Other(_))
+}
+
+fn duplicate_suffix(name: &str) -> (&str, u32) {
+    if let Some((base, suffix)) = name.rsplit_once('_')
+        && let Ok(n) = suffix.parse::<u32>()
+        && n >= 2
+        && !base.is_empty()
+    {
+        return (base, n + 1);
+    }
+    (name, 2)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Image,
@@ -471,24 +486,64 @@ impl Scene {
         );
     }
 
+    fn next_duplicate_name(&self, name: &str) -> String {
+        let (base, mut n) = duplicate_suffix(name);
+        loop {
+            let candidate = format!("{base}_{n}");
+            if !self.contains(&candidate) {
+                return candidate;
+            }
+            n += 1;
+        }
+    }
+
+    fn preserve_duplicate(&mut self, name: &str) {
+        let dup = self.next_duplicate_name(name);
+        let Some(Slot::Live(mut old)) = self.slots.remove(name) else {
+            return;
+        };
+        old.name = dup.clone();
+        old.props.insert(Prop::NAME, Value::Str(dup.clone()));
+        self.slots.insert(dup.clone(), Slot::Live(old));
+        let kids: Vec<String> = self
+            .live()
+            .filter(|object| object.str(Prop::PARENT) == name)
+            .map(|object| object.name.clone())
+            .collect();
+        for kid in kids {
+            if let Some(object) = self.live_mut(&kid) {
+                object.props.insert(Prop::PARENT, Value::Str(dup.clone()));
+            }
+        }
+        for motion in &mut self.motions {
+            if motion.obj == name {
+                motion.obj = dup.clone();
+            }
+        }
+    }
+
     pub fn create(&mut self, name: &str, kind: Kind, props: HashMap<u8, Value>) {
-        // Recrear un objeto lo actualiza en su sitio: conserva orden de dibujo y estado del texto.
+        // Recrear un visual conserva la instancia anterior como `nombre_2`.
+        // Pista: livemaker_player `16DA58`; el manual calla → **no confirmado**.
+        // Los no visuales siguen actualizándose en su sitio.
+        if self
+            .live_ref(name)
+            .is_some_and(|old| is_visual_kind(old.kind))
+        {
+            self.preserve_duplicate(name);
+        }
         let (text, shown, text_rev, seq, play, anim, placeholder, ended_unnotified) =
             match self.slots.remove(name) {
-                Some(Slot::Live(old)) => {
-                    // Recrear cuenta como objeto de este frame: si no, el Flip
-                    // lo trata como sobra de la visita anterior y lo borra.
-                    (
-                        old.text,
-                        old.shown,
-                        old.text_rev + 1,
-                        old.seq,
-                        old.play,
-                        old.anim,
-                        old.placeholder,
-                        old.ended_unnotified,
-                    )
-                }
+                Some(Slot::Live(old)) => (
+                    old.text,
+                    old.shown,
+                    old.text_rev + 1,
+                    old.seq,
+                    old.play,
+                    old.anim,
+                    old.placeholder,
+                    old.ended_unnotified,
+                ),
                 _ => {
                     self.seq += 1;
                     (vec![], 0, 0, self.seq, None, None, false, false)
@@ -967,7 +1022,22 @@ mod tests {
             .into_iter()
             .map(|obj| obj.name.as_str())
             .collect();
-        assert_eq!(order, ["background", "logo"]);
+        assert_eq!(order, ["background_2", "logo", "background"]);
+        assert_eq!(scene.get("background_2").unwrap().kind, Kind::Image);
+        assert_eq!(scene.get("background").unwrap().kind, Kind::Box);
+    }
+
+    #[test]
+    fn recreating_a_visual_keeps_children_on_the_preserved_instance() {
+        let mut scene = Scene::default();
+        scene.create("actor", Kind::Image, HashMap::new());
+        let mut child = HashMap::new();
+        child.insert(Prop::PARENT, Value::Str("actor".into()));
+        scene.create("face", Kind::Image, child);
+        scene.create("actor", Kind::Image, HashMap::new());
+        assert_eq!(scene.get("face").unwrap().str(Prop::PARENT), "actor_2");
+        assert!(scene.get("actor").is_some());
+        assert!(scene.get("actor_2").is_some());
     }
 
     fn thumb(zoom: i64) -> Obj {
