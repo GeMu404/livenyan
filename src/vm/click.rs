@@ -17,6 +17,7 @@ fn kind_name(kind: Kind) -> &'static str {
         Kind::Button => "Button",
         Kind::Slider => "Slider",
         Kind::Edit => "Edit",
+        Kind::Memo => "Memo",
         Kind::Caption => "Caption",
         Kind::Menu => "Menu",
         Kind::Movie => "Movie",
@@ -418,7 +419,11 @@ impl Vm {
                 self.log_click(x, y, false, &name, kind, "drag", false, "");
                 return;
             }
-            self.focus_edit_at(x, y);
+            // El campo toma el clic: si no, el diálogo de abajo avanza.
+            if self.focus_edit_at(x, y) {
+                self.mouse_left_click = false;
+                return;
+            }
         }
         let props: &[u8] = if right {
             &[Prop::ONRBTNUP, Prop::ONRBTNDOWN]
@@ -550,7 +555,7 @@ impl Vm {
                     && self
                         .scene
                         .get(&name)
-                        .is_some_and(|o| o.kind == Kind::Edit || o.kind == Kind::Message)
+                        .is_some_and(|o| o.kind.is_text_input() || o.kind == Kind::Message)
                 {
                     continue;
                 }

@@ -634,7 +634,13 @@ fn draw_edit_text(
     if stale {
         let items: Vec<TextItem> = text
             .chars()
-            .map(|c| TextItem::Char(c.to_string()))
+            .map(|c| {
+                if c == '\n' {
+                    TextItem::Newline
+                } else {
+                    TextItem::Char(c.to_string())
+                }
+            })
             .collect();
         let img = font.render(&items, raster.w, raster.h, raster.px, color, false);
         if let Some(texture) = upload(tc, img.w, img.h, &img.rgba, raster.filter) {
@@ -651,8 +657,18 @@ fn draw_edit_text(
     }
     if focused {
         let caret_x = x as f32 + o.int(Prop::CARETX, 0).clamp(0, width as i64) as f32;
+        let caret_y = if o.kind == Kind::Memo {
+            y as f32 + o.int(Prop::CARETY, 0).max(0) as f32
+        } else {
+            y as f32
+        };
+        let caret_h = if o.kind == Kind::Memo {
+            px.max(1.0)
+        } else {
+            height as f32
+        };
         canvas.set_draw_color(Color::RGBA(color[0], color[1], color[2], alpha));
-        let _ = canvas.fill_rect(FRect::new(caret_x, y as f32, 1.0, height as f32));
+        let _ = canvas.fill_rect(FRect::new(caret_x, caret_y, 1.0, caret_h));
     }
     "edit"
 }
@@ -1005,7 +1021,7 @@ pub(super) fn draw_scene(
             };
         }
         let active_edit =
-            o.kind == Kind::Edit && vm.active_edit_name().is_some_and(|name| name == o.name);
+            o.kind.is_text_input() && vm.active_edit_name().is_some_and(|name| name == o.name);
         if !vm.scene.effective_visible(o) && !active_edit {
             st!() = "hidden";
             continue;
@@ -1019,7 +1035,9 @@ pub(super) fn draw_scene(
                 Kind::Image | Kind::Movie | Kind::Tile => Color::RGB(70, 220, 255),
                 Kind::Button | Kind::Slider => Color::RGB(255, 190, 40),
                 Kind::Menu => Color::RGB(255, 70, 210),
-                Kind::Message | Kind::Edit | Kind::Caption => Color::RGB(100, 255, 120),
+                Kind::Message | Kind::Edit | Kind::Memo | Kind::Caption => {
+                    Color::RGB(100, 255, 120)
+                }
                 Kind::Box => Color::RGB(255, 90, 80),
                 Kind::Other(_) => Color::RGB(220, 220, 220),
             };
@@ -1855,7 +1873,7 @@ pub(super) fn draw_scene(
                     text_scale,
                 );
             }
-            Kind::Edit => {
+            Kind::Edit | Kind::Memo => {
                 st!() = draw_edit_text(
                     canvas,
                     tc,

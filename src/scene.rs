@@ -32,6 +32,7 @@ pub fn cmd_from_kind(kind: Kind) -> u8 {
         Kind::Tile => CmdType::TileNew as u8,
         Kind::Button => CmdType::Button as u8,
         Kind::Edit => CmdType::EditNew as u8,
+        Kind::Memo => CmdType::MemoNew as u8,
         Kind::Caption => CmdType::Caption as u8,
         Kind::Slider => CmdType::SliderNew as u8,
         Kind::Menu => CmdType::Menu as u8,
@@ -59,6 +60,7 @@ pub enum Kind {
     Button,
     Slider,
     Edit,
+    Memo,
     Caption,
     Menu,
     Movie,
@@ -112,11 +114,16 @@ impl Kind {
             CmdType::TileNew => Kind::Tile,
             CmdType::Button => Kind::Button,
             CmdType::EditNew => Kind::Edit,
+            CmdType::MemoNew => Kind::Memo,
             CmdType::Caption | CmdType::CGCaption => Kind::Caption,
             CmdType::SliderNew | CmdType::ScrollbarNew | CmdType::GaugeNew => Kind::Slider,
             CmdType::Menu | CmdType::PrevMenuNew => Kind::Menu,
             _ => Kind::Other(c),
         }
+    }
+
+    pub fn is_text_input(self) -> bool {
+        matches!(self, Kind::Edit | Kind::Memo)
     }
 }
 

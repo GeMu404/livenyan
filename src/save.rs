@@ -652,6 +652,7 @@ fn kind_from_saved(kind: u8, other: u8) -> Kind {
         7 => Kind::Caption,
         8 => Kind::Menu,
         9 => Kind::Movie,
+        _ if other == crate::lsb::CmdType::MemoNew as u8 => Kind::Memo,
         _ => Kind::Other(other),
     }
 }

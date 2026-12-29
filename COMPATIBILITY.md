@@ -104,7 +104,7 @@ Ids: `src/lsb/names.rs`. Parse: `src/lsb/mod.rs`.
 | 41 | Reset | `ok` / `no confirmado` | Wipe escena + vars (≠ status) + stack → Page | `step_reset`; status = scope 3. Conserva el búfer `PushVar` (manual calla; pista livemaker_player) | **fuente primaria** `sequence.html`「リセット」 |
 | 42 | Sound | `ok` / `partial` | Audio canal | Cada canal conserva su volumen; `PR_VOLUME` 0–1000 y `PR_PAN`/`BALANCE` −10000–10000 (`media.html`). Curva de pan lineal: **no confirmado**. MIDI (`.mid`/`.midi`) se sintetiza a PCM (**I16**); `tutorial01.html` lista MIDI entre los sonidos | SDL3 |
 | 43 | EditNew | `ok` | Edit | | |
-| 44 | MemoNew | `placeholder` | Memo | Objeto vacío | |
+| 44 | MemoNew | `ok` / `interpretación` | Memo multilínea | Edición como Edit, con salto de línea, flechas y Home/End de la línea (`interface.html` 複数行). El caret y el ancho estimado son la misma regla del Edit: **interpretación livenyan** | `interface.html` |
 | 45 | Terminate | `ok` | Fin programa | `State::Ended` | |
 | 46 | DoEvent | `ok` | Despachar cola / yield | | |
 | 47 | ClrRead | `ok` | Olvidar TextIns leídos | | |
@@ -177,7 +177,7 @@ Diseño estable: **no** son bugs ni “hasta que haya 1:1”.
 | W1 | *(cerrado → I6/I7)* | — | — | — |
 | W2 | *(cerrado → I12)* | — | — | — |
 | W3 | Cinema sin LCM | Placeholder ms | **temporal** | LCM + duración real |
-| W4 | Particle/Fire/Wave/Memo | Empty obj | **interpretación** no-op FX | Opcional: FX real |
+| W4 | Particle/Fire/Wave | Empty obj | **interpretación** no-op FX | Opcional: FX real |
 | W5 | SAVESCREEN | GaleX on-demand | `ok` / **interpretación** | Readback **solo** si hay pedido; TRUE diferido hasta render; encode zlib en CPU |
 | W5b | COPYFILE | mem:/save:/host | `ok` | calc.html; VFS `mem_files` + blob en `save.dat` |
 | W6 | SETWALLPAPER / tag | `false` / ignore + warn | interpretación “no wallpaper host” | Opcional API DE |

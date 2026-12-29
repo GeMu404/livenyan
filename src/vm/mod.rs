@@ -71,6 +71,65 @@ pub(crate) fn caption_char_width(c: char) -> f64 {
     if wide { 1.0 } else { 0.55 }
 }
 
+fn caret_advance(ch: char, font_height: i64) -> i64 {
+    if ch.is_ascii() {
+        font_height / 2
+    } else {
+        font_height
+    }
+}
+
+fn caret_metrics(text: &str, cursor: usize, font_height: i64) -> (i64, i64) {
+    let mut width = 0;
+    let mut line = 0;
+    for ch in text.chars().take(cursor) {
+        if ch == '\n' {
+            width = 0;
+            line += 1;
+        } else {
+            width += caret_advance(ch, font_height);
+        }
+    }
+    (width, line)
+}
+
+fn memo_line_edge(chars: &[char], cursor: usize, end: bool) -> usize {
+    if end {
+        chars[cursor..]
+            .iter()
+            .position(|ch| *ch == '\n')
+            .map(|i| cursor + i)
+            .unwrap_or(chars.len())
+    } else {
+        chars[..cursor]
+            .iter()
+            .rposition(|ch| *ch == '\n')
+            .map(|i| i + 1)
+            .unwrap_or(0)
+    }
+}
+
+fn memo_line_step(chars: &[char], cursor: usize, dir: i32) -> usize {
+    let start = memo_line_edge(chars, cursor, false);
+    let col = cursor - start;
+    if dir < 0 {
+        if start == 0 {
+            return cursor;
+        }
+        let prev_end = start - 1;
+        let prev_start = memo_line_edge(chars, prev_end, false);
+        prev_start + col.min(prev_end - prev_start)
+    } else {
+        let end = memo_line_edge(chars, cursor, true);
+        if end >= chars.len() {
+            return cursor;
+        }
+        let next_start = end + 1;
+        let next_end = memo_line_edge(chars, next_start, true);
+        next_start + col.min(next_end - next_start)
+    }
+}
+
 const VIDEO_EXTS: &[&str] = &[".wmv"];
 
 /// Eventos hacia el host (audio, vídeo…).
@@ -1109,7 +1168,7 @@ impl Vm {
         let name = self.active_component.as_str();
         self.scene
             .get(name)
-            .filter(|o| o.kind == Kind::Edit && self.scene.parents_visible(o))
+            .filter(|o| o.kind.is_text_input() && self.scene.parents_visible(o))
             .map(|o| o.name.as_str())
     }
 
@@ -1120,7 +1179,7 @@ impl Vm {
             .into_iter()
             .rev()
             .find(|o| {
-                if o.kind != Kind::Edit || !self.scene.effective_visible(o) {
+                if !o.kind.is_text_input() || !self.scene.effective_visible(o) {
                     return false;
                 }
                 let (left, top) = self.scene.abs_pos(o);
@@ -1166,12 +1225,13 @@ impl Vm {
         let mut chars: Vec<char> = text.chars().collect();
         let cursor = self.edit_cursors.entry(name.clone()).or_insert(chars.len());
         *cursor = (*cursor).min(chars.len());
+        let memo = self.scene.get(&name).is_some_and(|o| o.kind == Kind::Memo);
+        let readonly = self
+            .scene
+            .get(&name)
+            .is_some_and(|o| o.get(Prop::READONLY).is_some_and(Value::truthy));
         match key {
-            8 if !self
-                .scene
-                .get(&name)
-                .is_some_and(|o| o.get(Prop::READONLY).is_some_and(Value::truthy)) =>
-            {
+            8 if !readonly => {
                 if *cursor > 0 {
                     *cursor -= 1;
                     chars.remove(*cursor);
@@ -1179,19 +1239,26 @@ impl Vm {
                         .set(&name, Prop::TEXT, Value::Str(chars.iter().collect()));
                 }
             }
-            46 if !self
-                .scene
-                .get(&name)
-                .is_some_and(|o| o.get(Prop::READONLY).is_some_and(Value::truthy)) =>
-            {
+            46 if !readonly => {
                 if *cursor < chars.len() {
                     chars.remove(*cursor);
                     self.scene
                         .set(&name, Prop::TEXT, Value::Str(chars.iter().collect()));
                 }
             }
+            // interface.html: el Memo recibe varias líneas. El Edit de una línea ignora Enter.
+            13 if memo && !readonly => {
+                chars.insert(*cursor, '\n');
+                *cursor += 1;
+                self.scene
+                    .set(&name, Prop::TEXT, Value::Str(chars.iter().collect()));
+            }
             37 => *cursor = cursor.saturating_sub(1),
             39 => *cursor = (*cursor + 1).min(chars.len()),
+            38 if memo => *cursor = memo_line_step(&chars, *cursor, -1),
+            40 if memo => *cursor = memo_line_step(&chars, *cursor, 1),
+            36 if memo => *cursor = memo_line_edge(&chars, *cursor, false),
+            35 if memo => *cursor = memo_line_edge(&chars, *cursor, true),
             36 => *cursor = 0,
             35 => *cursor = chars.len(),
             _ => {}
@@ -1229,18 +1296,10 @@ impl Vm {
             let cursor = self.edit_cursors.get(name).copied().unwrap_or(0);
             let text = o.str(Prop::TEXT);
             let font_height = o.int(Prop::FONTHEIGHT, 16).max(1);
-            let width = text
-                .chars()
-                .take(cursor)
-                .map(|ch| {
-                    if ch.is_ascii() {
-                        font_height / 2
-                    } else {
-                        font_height
-                    }
-                })
-                .sum();
+            let (width, line) = caret_metrics(&text, cursor, font_height);
             self.scene.set(name, Prop::CARETX, Value::Int(width));
+            self.scene
+                .set(name, Prop::CARETY, Value::Int(line * font_height));
         }
     }
 

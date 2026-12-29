@@ -1290,6 +1290,72 @@ fn editable_component_accepts_unicode_and_keyboard_editing() {
 }
 
 #[test]
+fn memo_accepts_multiline_text_and_keeps_the_click() {
+    let p = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/game.exe");
+    let data = GameData::open(&p).unwrap();
+    let assets = Arc::new(Assets::new(data, 2, 64));
+    let mut vm = Vm::new(
+        assets,
+        "ゲームメイン.lsb",
+        Options {
+            pick: None,
+            trace_conds: false,
+            screen: (800, 600),
+            cinema_ms: 0.0,
+            text_cps: 0.0,
+            lookahead: 50,
+            trace: false,
+            show_text: false,
+        },
+    )
+    .unwrap();
+    vm.scene.create(
+        "memo",
+        Kind::Memo,
+        HashMap::from([
+            (Prop::LEFT, Value::Int(10)),
+            (Prop::TOP, Value::Int(10)),
+            (Prop::WIDTH, Value::Int(200)),
+            (Prop::HEIGHT, Value::Int(80)),
+            (Prop::TEXT, Value::Str("ab".into())),
+            (Prop::FONTHEIGHT, Value::Int(16)),
+        ]),
+    );
+    assert!(vm.focus_edit_at(12.0, 12.0));
+    assert_eq!(vm.active_edit_name(), Some("memo"));
+    assert!(vm.edit_key(13));
+    assert!(vm.insert_edit_text("c"));
+    assert_eq!(vm.get_prop("memo", Prop::TEXT), Value::Str("ab\nc".into()));
+    assert!(vm.edit_key(38));
+    assert!(vm.insert_edit_text("X"));
+    assert_eq!(vm.get_prop("memo", Prop::TEXT), Value::Str("aXb\nc".into()));
+    vm.scene.create(
+        "msg",
+        Kind::Message,
+        HashMap::from([
+            (Prop::VISIBLE, Value::Bool(true)),
+            (Prop::WIDTH, Value::Int(400)),
+            (Prop::HEIGHT, Value::Int(400)),
+        ]),
+    );
+    vm.scene.get_mut("msg").unwrap().play = Some(crate::scene::Playback {
+        waiting_click: true,
+        ..Default::default()
+    });
+    vm.click_at(12.0, 12.0, false);
+    assert_eq!(vm.active_edit_name(), Some("memo"));
+    assert!(
+        vm.scene
+            .get("msg")
+            .unwrap()
+            .play
+            .as_ref()
+            .unwrap()
+            .waiting_click
+    );
+}
+
+#[test]
 fn explicitly_active_invisible_edit_accepts_text_and_respects_hidden_parent() {
     let p = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/game.exe");
     let data = GameData::open(&p).unwrap();

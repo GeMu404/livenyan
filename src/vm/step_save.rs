@@ -235,6 +235,8 @@ fn kind_tag(kind: Kind) -> (u8, u8) {
         Kind::Caption => (7, 0),
         Kind::Menu => (8, 0),
         Kind::Movie => (9, 0),
+        // El tag viejo de Memo era Other(MemoNew). Se conserva para leer NySave104/105.
+        Kind::Memo => (255, CmdType::MemoNew as u8),
         Kind::Other(cmd) => (255, cmd),
     }
 }
@@ -251,6 +253,7 @@ fn kind_from_tag(kind: u8, other: u8) -> Kind {
         7 => Kind::Caption,
         8 => Kind::Menu,
         9 => Kind::Movie,
+        _ if other == CmdType::MemoNew as u8 => Kind::Memo,
         _ => Kind::Other(other),
     }
 }
