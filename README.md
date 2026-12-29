@@ -1,14 +1,20 @@
 # livenyan
 
-Reproductor nativo y libre (Rust + SDL3) para juegos hechos con LiveMaker.
-Port de los formatos documentados por [pylivemaker](https://github.com/pmrowla/pylivemaker).
-Prototipo v0: arranca, interpreta scripts, muestra imágenes y texto. Muchos juegos aún no serán jugables.
-Es una reimplementación compatible del motor, no un reproductor exclusivo de un solo juego:
-el soporte depende de los formatos y comandos LiveMaker implementados, así que la compatibilidad
-se amplía y valida progresivamente con fixtures sintéticos y juegos de prueba.
+Motor nativo en Rust + SDL3 para juegos hechos con LiveMaker.
+Lee el VF, interpreta el LSB y dibuja escena, texto, menús, audio y vídeo.
 
-Compatibilidad (comandos, tags, workarounds, pendiente): [`COMPATIBILITY.md`](./COMPATIBILITY.md).  
-Detalle de interfaz (menú, LFT, media): [`LIVEMAKER-INTERFACE-REFERENCE.md`](./LIVEMAKER-INTERFACE-REFERENCE.md).
+No es un clon del runtime de Windows. Sigue el repertorio del manual
+(comandos, props, novel system) con un pipeline propio: decode nativo,
+letterbox SDL, fuentes del host. Esas divergencias van marcadas en
+[`COMPATIBILITY.md`](./COMPATIBILITY.md).
+
+Los formatos de archivo salen de lo documentado por
+[pylivemaker](https://github.com/pmrowla/pylivemaker).
+Qué comando está hecho, a medias o inventado: [`COMPATIBILITY.md`](./COMPATIBILITY.md).
+Menú, LFT y media: [`LIVEMAKER-INTERFACE-REFERENCE.md`](./LIVEMAKER-INTERFACE-REFERENCE.md).
+
+Que un título arranque no significa que sea jugable de punta a punta.
+El soporte depende de los comandos y formatos ya implementados.
 
 ## Compilar
 
@@ -19,148 +25,164 @@ sudo pacman -S --needed rust sdl3 ffmpeg fontconfig noto-fonts-cjk
 cargo build --release
 ```
 
-Requiere **SDL ≥ 3.4** (el present usa `SDL_SetDefaultTextureScaleMode`, que no existe
-en 3.2: con 3.2 el enlazado falla). Sin SDL 3.4 del sistema (o en Windows):
-`cargo build --release --features static-sdl` (necesita `cmake` y compiladores de C y C++;
-compila el SDL incluido en `sdl3-sys`).
+Hace falta SDL ≥ 3.4: el present usa `SDL_SetDefaultTextureScaleMode`,
+que no está en 3.2. Sin SDL 3.4 del sistema (o en Windows):
 
-El renderer SDL es automático por defecto (`window.renderer` / `--renderer` vacío).
-Puedes forzar un driver (`opengl`, `vulkan`, `software`, `gpu`, …); si no está
-disponible, cae al automático. El backend Vulkan/ash experimental y NVIDIA Optical
-Flow quedaron archivados en el tag `archive/vulkan-optical-flow`.
+```sh
+cargo build --release --features static-sdl
+```
 
-Escalado del present: `scale_filter` / `--scale-filter` / Opciones → **Linear**
-(suave), **Nearest**, **Sharp** (letterbox nítido), o **Native** (ventana = resolución
-lógica 1:1, sin HiDPI ni letterbox interno; para Lossless Scaling / Magpie / Gamescope).
-Aliases: `1x`, `ls`, `external`. Sin upscale IA en el motor.
+Eso pide `cmake` y compiladores de C y C++; usa el SDL de `sdl3-sys`.
+
+Renderer por defecto: automático (`window.renderer` / `--renderer` vacío).
+Se puede forzar `opengl`, `vulkan`, `software`, `gpu`, etc. Si el driver
+no está, cae al automático. El backend Vulkan/ash y NVIDIA Optical Flow
+quedaron en el tag `archive/vulkan-optical-flow`.
+
+Escalado: `scale_filter` / `--scale-filter` / Opciones.
+**Linear**, **Nearest**, **Sharp**, o **Native** (ventana = resolución
+lógica 1:1, sin HiDPI ni letterbox interno; para Lossless Scaling /
+Magpie / Gamescope). Aliases: `1x`, `ls`, `external`.
+El motor no hace upscale.
 
 Binario: `target/release/livenyan`
 
 ## Uso
 
 ```sh
-livenyan /ruta/juego.exe          # lee el archivo VF dentro del exe, sin extraer nada
-livenyan /ruta/al/juego/          # carpeta del juego (.exe/.dat/.ext) o archivo ya extraído
-livenyan --info juego.exe         # estadísticas, resolución, script de entrada
+livenyan /ruta/juego.exe          # VF dentro del exe, sin extraer
+livenyan /ruta/al/juego/          # carpeta (.exe/.dat/.ext) o ya extraído
+livenyan --info juego.exe
 livenyan --dump-lsb juego.exe 00000001.lsb
 livenyan --dump-texts ./traduccion juego.exe
-livenyan --trace --steps 20000 juego.exe   # VM sin ventana; avanza y elige la 1ª opción
-livenyan juego.exe --debug-layout # contornos y etiquetas; oculta sprites y animaciones
-livenyan juego.exe --fps-meter    # muestra FPS presentados y refresco detectado
+livenyan --trace --steps 20000 juego.exe
+livenyan juego.exe --debug-layout
+livenyan juego.exe --fps-meter
 ```
 
-`--info`, `--dump-lsb` y `--trace` **no muestran el texto del juego**; usa `--show-text` para verlo.
-`--dump-texts DIR` exporta un catálogo editable `texts.toml` con diálogos `TextIns`, opciones
-estáticas de menú y pistas de subtítulos LCM, que son los textos de juego que el cargador aplica.
-No incluye nombres, rutas, literales auxiliares de scripts, archivos de texto ni tablas. Cada entrada tiene un identificador estable
-(`id`) y un texto (`text`): el catálogo exportado contiene el original y se traduce reemplazando
-directamente el valor de `text`. Los marcadores `{{LV:TIPO:N}}` representan variables u otros
-elementos dinámicos del diálogo: deben conservarse exactamente una vez, aunque pueden moverse para
-que la frase traducida suene natural. Si faltan o se alteran, esa entrada no se aplica para evitar
-perder contenido del juego. Si el juego inserta una opción elegida como variable en un texto,
-también se muestra su traducción de menú sin cambiar el valor original que usan los scripts. Al
-volver a exportar se conservan los textos editados con el mismo ID.
-También se puede exportar desde Opciones dentro del juego,
-eligiendo la carpeta de destino. Para cargar uno o varios idiomas, copia el catálogo traducido como
-un archivo `.toml` dentro de la carpeta `translations` junto al juego (por ejemplo
-`translations/es.toml`, `translations/en.toml`). Opcionalmente agrega `name = "Español"` junto a
-`version = 1` para mostrar un nombre legible en el selector. Al iniciar aparecerá un selector con
-esos idiomas y la opción original; si no encuentra catálogos con traducciones, el juego inicia
-normalmente. El primer idioma disponible queda seleccionado inicialmente; usa las flechas para
-elegir otro o la opción original. El cargador ignora IDs que no correspondan a esos tipos de texto.
-`--debug-layout` abre una ventana de diagnóstico con cajas por tipo de objeto y límites individuales
-de botones `.lpm`; oculta las imágenes y animaciones, pero conserva el texto del juego dentro de
-sus cajas con el mismo formato que en el renderizado normal.
-Los componentes `Movie` WMV se decodifican con `ffmpeg` (debe estar en `PATH`) y se muestran como
-animaciones; la repetición, pausa y detención siguen las propiedades y comandos del script.
-Se conservan los timestamps originales y los cuadros repetidos consecutivos se identifican sin
-forzar la salida a 30 FPS; el VM conserva un búfer acotado alrededor del playhead.
-Las texturas SDL de imágenes y todos los cuadros GAL comparten una caché GPU LRU de hasta 256 MiB;
-los recursos recientes se liberan al cambiar de escena para limitar el crecimiento de memoria.
-Las texturas ya usadas en el frame actual no se expulsan mientras se dibuja ese frame; si la escena
-activa supera el presupuesto, la caché puede excederlo temporalmente para no hacer desaparecer
-recursos visibles. Cada cinco segundos, el log `info` informa una estimación del uso de texturas por
-categoría (GAL/imágenes, vídeo, UI y destino de escena). Se basa en dimensiones y formato RGBA
-estimado; no es una lectura del driver. Para verlo: `LIVENYAN_LOG=info`.
+`--info`, `--dump-lsb` y `--trace` no imprimen texto del juego;
+`--show-text` lo muestra.
 
-Otras opciones: `--res 1024x768`, `--font RUTA`, `--entry NOMBRE`, `--threads N`, `--fullscreen`, `--mute`, `--config RUTA`, `--renderer DRIVER`.
-Al acercar el ratón al borde superior aparece una barra con Salir, Pantalla completa y Opciones.
-Opciones permite apagar o activar el fundido de GAL animados. El fundido cubre objetos o grupos
-visuales de imagen que ocupen al menos un tercio de la resolución lógica.
-Los grupos se deducen de un `TAG` explícito (incluido cero), imágenes
-hermanas bajo el mismo `PARENT`, o de imágenes animadas superpuestas con la misma secuencia de
-duraciones de cuadros. En todos los casos se mide el rectángulo unido sin codificar nombres del juego.
-El fundido de dos cuadros opacos reemplaza primero el cuadro base y mezcla el
-siguiente sobre él, evitando que se transparente el fondo. Los cuadros con canal alfa mantienen la
-animación original para no producir artefactos; controles, menús, texto y vídeos también quedan
-excluidos. La síntesis anterior por CPU se retiró porque ralentizaba la presentación.
-Cuando el fundido está activo usa VSync y el reloj del monitor (incluidos 144 Hz); si el renderer no
-lo permite, el limitador alternativo consulta la frecuencia actual de pantalla. La preferencia se guarda en
-`$XDG_CONFIG_HOME/livenyan/ui-preferences.toml`.
-El medidor de FPS se activa con `--fps-meter`, con F3 durante la partida o desde Opciones. Muestra
-los cuadros presentados por segundo (promedio móvil de medio segundo) junto con la frecuencia de
-refresco detectada; con VSync, ambos valores permiten comprobar si la presentación alcanza los 144 Hz.
+`--dump-texts DIR` escribe `texts.toml` con diálogos `TextIns`, opciones
+estáticas de menú y subtítulos LCM. El cargador aplica esos tipos.
+Cada entrada tiene `id` y `text`. Se traduce cambiando `text`.
+Los marcadores `{{LV:TIPO:N}}` van exactamente una vez; se pueden mover
+en la frase. Si faltan o se alteran, esa entrada no se aplica.
+Si el juego mete la opción elegida como variable, se muestra la
+traducción del menú y el script sigue viendo el valor original.
+Al volver a exportar se conservan los textos con el mismo ID.
+También se exporta desde Opciones.
 
-Tiempos de arranque: `LIVENYAN_LOG=info livenyan juego.exe`.
+Para cargar idiomas: un `.toml` por idioma en `translations/` junto al
+juego (`translations/es.toml`, `translations/en.toml`).
+`name = "Español"` junto a `version = 1` pone el nombre en el selector.
+Si no hay catálogos, el juego arranca en el original.
+El selector empieza en el primer idioma; las flechas cambian.
+IDs de otros tipos de texto se ignoran.
+
+`--debug-layout` dibuja cajas por tipo de objeto y los límites de
+botones `.lpm`. Oculta imágenes y animaciones. El texto del juego
+sigue en sus cajas, con el mismo formato que el render normal.
+
+Los `Movie` WMV se decodifican con `ffmpeg` en el `PATH`.
+Repetición, pausa y stop siguen las props y comandos del script.
+Se respetan los timestamps; no se fuerza 30 FPS.
+El VM guarda un búfer acotado alrededor del playhead.
+El audio del WMV no se reproduce.
+
+Imágenes y frames GAL comparten una caché GPU LRU de 256 MiB.
+Al cambiar de escena se sueltan recursos recientes.
+Una textura ya usada en el frame no se echa mientras se dibuja.
+Si la escena pasa el presupuesto, la caché puede pasarse un rato
+para no hacer desaparecer lo visible.
+Cada cinco segundos, con `LIVENYAN_LOG=info`, sale una estimación
+de uso por categoría (GAL/imágenes, vídeo, UI, destino de escena).
+Es tamaño RGBA estimado, no una lectura del driver.
+
+Otras opciones: `--res 1024x768`, `--font RUTA`, `--entry NOMBRE`,
+`--threads N`, `--fullscreen`, `--mute`, `--config RUTA`, `--renderer DRIVER`.
+
+El borde superior abre la barra: Salir, Pantalla completa, Opciones.
+Opciones enciende o apaga el fundido de GAL animados.
+Cubre objetos o grupos de imagen que ocupen al menos un tercio
+de la resolución lógica. El grupo sale de un `TAG` explícito
+(también cero), de hermanas bajo el mismo `PARENT`, o de animaciones
+superpuestas con la misma secuencia de duraciones.
+Se mide el rectángulo unido; no se usan nombres del juego.
+En dos frames opacos se pinta primero el base y se mezcla el siguiente.
+Frames con alfa, controles, menús, texto y vídeo no entran en ese fundido.
+Con el fundido activo se usa VSync y el reloj del monitor.
+Si el renderer no deja VSync, el limitador mira la frecuencia actual.
+La preferencia queda en `$XDG_CONFIG_HOME/livenyan/ui-preferences.toml`.
+
+FPS: `--fps-meter`, F3, o Opciones.
+Muestra frames presentados (media de medio segundo) y el refresco detectado.
+
+Arranque: `LIVENYAN_LOG=info livenyan juego.exe`.
 
 ### Depuración
 
 | Opción | Qué hace |
 |---|---|
-| `--trace [--steps N]` | VM sin ventana durante N pasos (5000 por defecto) |
-| `--pick N` | con `--trace`: opción elegida en los menús (0 = primera habilitada) |
-| `--trace-conds` | con `--trace`: imprime las condiciones If/Elseif/While con sus valores |
-| `--gal-stats RUTA` | decodifica una imagen GAL del archivo y muestra solo estadísticas |
-| `--snapshot-frame N SALIDA.png` | renderiza oculto hasta el frame N (reloj simulado a 60 fps), guarda la captura y sale |
+| `--trace [--steps N]` | VM sin ventana, N pasos (5000 por defecto) |
+| `--pick N` | con `--trace`: opción de menú (0 = primera habilitada) |
+| `--trace-conds` | con `--trace`: If/Elseif/While y sus valores |
+| `--gal-stats RUTA` | estadísticas de un GAL; no muestra la imagen |
+| `--snapshot-frame N SALIDA.png` | render oculto hasta el frame N (60 fps) y sale |
 
 | Variable | Qué hace |
 |---|---|
-| `LIVENYAN_LOG` | nivel de log de `env_logger` (`warn` por defecto; `info`, `debug`, `livenyan::vm=debug`…) |
-| `LIVENYAN_CONDS` | parte del nombre de un script: sus condiciones van al log `debug`, también con ventana |
-| `LIVENYAN_TEST_GAME_DIR`, `LIVENYAN_TEST_FONT` | solo para los tests ignorados (ver [Pruebas](#pruebas)) |
+| `LIVENYAN_LOG` | nivel de `env_logger` (`warn` por defecto) |
+| `LIVENYAN_CONDS` | parte del nombre de un script: condiciones al log `debug` |
+| `LIVENYAN_TEST_GAME_DIR`, `LIVENYAN_TEST_FONT` | tests `#[ignore]` ([Pruebas](#pruebas)) |
 
-- Configuración: `$XDG_CONFIG_HOME/livenyan/config.toml` (ver `config.example.toml`).
+- Configuración: `$XDG_CONFIG_HOME/livenyan/config.toml` (`config.example.toml`).
 - Partidas: `$XDG_DATA_HOME/livenyan/<juego>/`.
-- Nunca se modifican los archivos del juego.
+- Los archivos del juego no se tocan.
 
 ## Ventana
 
-Ventana normal redimensionable (va bien en Hyprland). Se dibuja a la resolución lógica del juego
-y se presenta con letterbox (bandas negras, aspecto correcto); el ratón se mapea a coordenadas lógicas.
-F11 o Alt+Enter: pantalla completa. SDL3 elige Wayland si está disponible; no se fuerza X11.
-Si el renderer no acepta VSync, el bucle limita el render a 60 FPS para evitar consumir CPU sin límite.
+Redimensionable. Se dibuja a la resolución lógica y se presenta con
+letterbox; el ratón va a coordenadas lógicas.
+F11 o Alt+Enter: pantalla completa.
+SDL3 usa Wayland si está; no se fuerza X11.
+Sin VSync, el bucle limita a 60 FPS.
 
 ## Estado
 
-Implementado: archivo VF (exe/dat/partido, zlib, cifrado LM Pro), LSB completo (52+ comandos parseados),
-expresiones, VM (Calc, If/Elseif/Else, Call/Exit, Jump/Label, While*, Break/Continue, Wait, VarNew/VarDel),
-objetos (ImgNew/MesNew/BoxNew/TileNew/Button/EditNew, SetProp/GetProp/ObjDel, PropMotion lineal), TextIns con
-efecto máquina de escribir e imágenes GAL inline (primer cuadro, proporción conservada y alineación
-vertical), menús PrevMenu con miniaturas GAL animadas, botones GAL animados en bucle
-por defecto, clips WMV como componentes animados, sonido wav/ogg, decodificación en hilos con el primer fotograma listo antes de mostrar el clip
-y reproducción de pistas de imagen
-LiveCinema 108-112 (posición y opacidad animadas; clips de imagen sin rotación, escala ni recorte),
-conservación del último frame hasta que decodifica la imagen de la escena siguiente (menús y overlays pueden entrar después),
-menús nativos básicos con posición, tipografía, colores y marcos definidos por las propiedades y
-manejadores del script; las funciones de estado de ítems aceptan índices numéricos y nombres,
-altura tipográfica de menús normalizada a las métricas de la fuente,
-escritura Unicode en EditNew y descarte de menús por RCLICKSCRAP/MenuClose.
-Historial de diálogo básico con `TextIns.Hist`, `GetHistoryCount`, `GetGroupIndex`, `CallHist` y `ClrHist`;
-eventos de texto `PAUSE`, `MESOFF`, `PLAYMOVIE` y `STOPMOVIE`.
-Los temporizadores disparan `ONPLAYEND` al vencer, una vez o repetidamente según `REPEAT`; al
-pausarlos con `PAUSED`, conservan el tiempo restante hasta el siguiente disparo.
-`GameSave` / `GameLoad` escriben y leen slots en `save.dat` (página, etiqueta, caption y variables globales).
+El detalle está en `COMPATIBILITY.md`. Resumen de lo que hay hoy:
 
-Pendiente: audio de los vídeos, pistas LiveCinema de audio/color y transformaciones de imagen,
-transiciones Flip distintas de NONE/FADE, eventos de texto restantes, lógica
-completa de menús/botones de LiveNovel y fuentes/estilos del juego.
-La reproducción WAV/OGG usa el dispositivo de salida predeterminado de SDL3; SDL convierte los
-formatos y sigue los cambios de salida predeterminada del sistema. El log de inicio muestra el
-dispositivo seleccionado.
+- VF (exe/dat/partido, zlib, cifrado LM Pro) y LSB.
+- VM: Calc, If, Call/Exit, Jump, bucles, Wait, variables.
+- Objetos: imagen, mensaje, caja, tile, botón, Edit, Memo,
+  Particle, Fire, Wave, mapa, slider, scrollbar, gauge.
+  SetProp/GetProp, ObjDel, PropMotion.
+- TextIns con máquina de escribir e imagen GAL inline.
+  Historial, CallHist, ClrHist. Eventos PAUSE, MESOFF, PLAYMOVIE, STOPMOVIE.
+- Menús y PrevMenu. Clic, hover, RCLICKSCRAP, MenuClose.
+- Flip 表/裏. Wipes NONE/FADE, WHITE/BLACK/FLASH,
+  y recortes (blinds, cortinas, scroll, grid, dither, sudare,
+  spot, círculo, crack, abanico, bloques, máscara).
+  Mosaico, giro, ripple, blur, twist, zoom y rubber siguen en fundido.
+- Cinema/LCM de imagen: duración del archivo, rotación y recorte del clip.
+  Sin LCM usable, placeholder en milisegundos.
+- WMV por ffmpeg, sin audio. WAV/OGG por SDL3.
+  MIDI sintetizado (I16), no el mapper de Windows.
+- GameSave/GameLoad: escena, pila, globals, cabinets. Slots viejos cargan.
+- Temporizadores, ONPLAYEND, PAUSED.
+
+A medias o sin hacer, entre otras cosas: audio del vídeo,
+Particle con SOURCE `.lmt` por partícula, eventos de texto sin inventariar,
+y confirmar a ojo menú, save y cinema en un título real.
+`--debug-layout` sirve para el layout; los gráficos los mira quien prueba.
+
+WAV/OGG salen por el dispositivo predeterminado de SDL3.
+SDL convierte formatos y sigue el cambio de salida del sistema.
+El log de inicio dice qué dispositivo quedó.
 
 ## Pruebas
 
-Los fixtures son sintéticos (sin datos de juegos reales):
+Fixtures sintéticos, sin datos de un juego:
 
 ```sh
 pip install pylivemaker
@@ -168,8 +190,11 @@ python3 tools/gen_fixtures.py tests/fixtures
 cargo test
 ```
 
-Algunos tests necesitan recursos que no se versionan y están marcados `#[ignore]`;
-se ejecutan con `cargo test -- --ignored` definiendo:
+Tests que piden recursos no versionados van con `#[ignore]`:
+
+```sh
+cargo test -- --ignored
+```
 
 | Variable | Contenido |
 |---|---|
