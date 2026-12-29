@@ -78,23 +78,68 @@ pub fn save_file_path(game_dir: &Path) -> PathBuf {
 }
 
 /// Lee todas las entradas de `save.dat` si existe.
+///
+/// Carga y listado: si falta la cabecera `vf` o una entrada no se puede
+/// descomprimir, se omite. La escritura usa la lectura estricta.
 pub fn read_all_save_entries(path: &Path) -> io::Result<Vec<(String, Vec<u8>)>> {
+    read_save_entries(path, false)
+}
+
+/// Igual que [`read_all_save_entries`], pero un `save.dat` existente sin
+/// cabecera `vf`, o una entrada ilegible, es error. Así un guardado no
+/// reescribe el archivo solo con lo nuevo y tira el resto.
+fn read_all_save_entries_strict(path: &Path) -> io::Result<Vec<(String, Vec<u8>)>> {
+    read_save_entries(path, true)
+}
+
+fn read_save_entries(path: &Path, strict: bool) -> io::Result<Vec<(String, Vec<u8>)>> {
     if !path.exists() {
         return Ok(Vec::new());
     }
     let data = fs::read(path)?;
     if data.len() < 2 || &data[..2] != b"vf" {
+        if strict {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{} exists but is not a VF archive", path.display()),
+            ));
+        }
         return Ok(Vec::new());
     }
     let (_, entries) = parse_directory(&data)?;
     let mut result = Vec::with_capacity(entries.len());
     for entry in entries {
-        let end = (entry.offset + entry.size) as usize;
-        if end <= data.len() {
-            let slice = &data[entry.offset as usize..end];
-            if let Ok(decomp) = decompress(&entry, slice.to_vec()) {
-                result.push((entry.name, decomp));
+        let Some(end) = entry.offset.checked_add(entry.size) else {
+            if strict {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("save entry {} has an overflowing range", entry.name),
+                ));
             }
+            log::warn!("save: skip entry {} (overflowing range)", entry.name);
+            continue;
+        };
+        let start = entry.offset as usize;
+        let end = end as usize;
+        if end > data.len() || start > end {
+            if strict {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("save entry {} is truncated", entry.name),
+                ));
+            }
+            log::warn!("save: skip truncated entry {}", entry.name);
+            continue;
+        }
+        match decompress(&entry, data[start..end].to_vec()) {
+            Ok(decomp) => result.push((entry.name, decomp)),
+            Err(e) if strict => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("save entry {} failed to decompress: {e}", entry.name),
+                ));
+            }
+            Err(e) => log::warn!("save: skip entry {}: {e}", entry.name),
         }
     }
     Ok(result)
@@ -358,7 +403,7 @@ pub fn save_game(
     snapshot: Option<GameSnapshot>,
 ) -> io::Result<()> {
     let save_path = save_file_path(game_dir);
-    let mut all_entries = read_all_save_entries(&save_path).unwrap_or_default();
+    let mut all_entries = read_all_save_entries_strict(&save_path)?;
 
     let slot_entry = SaveSlot {
         caption: caption.to_string(),
@@ -420,7 +465,7 @@ pub fn read_save_blob(game_dir: &Path, name: &str) -> Option<Vec<u8>> {
 /// Escribe/sobrescribe un blob con nombre propio en `save.dat` (`save:…`).
 pub fn write_save_blob(game_dir: &Path, name: &str, data: &[u8]) -> io::Result<()> {
     let save_path = save_file_path(game_dir);
-    let mut all_entries = read_all_save_entries(&save_path).unwrap_or_default();
+    let mut all_entries = read_all_save_entries_strict(&save_path)?;
     let mut replaced = false;
     for (entry_name, content) in &mut all_entries {
         if entry_name.eq_ignore_ascii_case(name) {
@@ -1022,5 +1067,22 @@ mod tests {
         encoded.truncate(encoded.len() - 4);
         encoded.extend_from_slice(b"xxxx");
         assert!(decode_game_save_slot(&encoded).is_err());
+    }
+
+    #[test]
+    fn save_refuses_to_overwrite_a_damaged_save_dat() {
+        let temp_dir = std::env::temp_dir().join("livenyan_save_damaged_test");
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).expect("create temp dir ok");
+        let mut globals = HashMap::new();
+        globals.insert("x".into(), Value::Int(1));
+        save_game(&temp_dir, 0, "p.lsb", 1, "slot0", &globals, None).expect("save 0");
+        let path = save_file_path(&temp_dir);
+        fs::write(&path, b"not-a-vf").expect("corrupt save.dat");
+        assert!(save_game(&temp_dir, 1, "p.lsb", 1, "slot1", &globals, None).is_err());
+        assert_eq!(fs::read(&path).expect("read damaged"), b"not-a-vf");
+        assert!(write_save_blob(&temp_dir, "blob", b"x").is_err());
+        assert_eq!(fs::read(&path).expect("read damaged"), b"not-a-vf");
+        let _ = fs::remove_dir_all(&temp_dir);
     }
 }
