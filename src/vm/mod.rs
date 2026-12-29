@@ -162,6 +162,8 @@ pub struct CinemaPlayback {
     pub duration_ms: f64,
     /// PR_REPEAT: al terminar la línea de tiempo vuelve al primer frame.
     pub repeat: bool,
+    /// Último frame cuyos sonidos ya se dispararon. `-1` = aún no empezó.
+    pub last_sound_frame: i32,
 }
 
 #[derive(Debug, Clone)]

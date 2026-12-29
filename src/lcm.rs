@@ -1,4 +1,4 @@
-//! Lector y muestreo de pistas de imagen y texto de LiveCinema 108-112.
+//! Lector y muestreo de pistas de imagen, texto y sonido de LiveCinema 108-112.
 
 use encoding_rs::SHIFT_JIS;
 
@@ -47,6 +47,23 @@ pub enum TrackContent {
         color: i32,
     },
     Opaque,
+    /// Pista de sonido: fuente y envolvente. El volumen de disco en 108–112 ya está en 0–1000.
+    Sound {
+        source: String,
+        volume_start: i32,
+        volume_end: i32,
+        pan_start: i32,
+        pan_end: i32,
+    },
+}
+
+/// Disparo de una pista de sonido al cruzar su frame de inicio.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SoundCue {
+    pub index: usize,
+    pub source: String,
+    pub volume: i32,
+    pub pan: i32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -162,13 +179,21 @@ impl<'a> Reader<'a> {
     }
 }
 
-fn common_header(bytes: &[u8], at: usize, index: usize, version: u32, tracks: &[Track]) -> bool {
+fn common_header(
+    bytes: &[u8],
+    at: usize,
+    index: usize,
+    version: u32,
+    tracks: &[Track],
+    count: usize,
+) -> bool {
     let Some(header) = bytes.get(at..at + 28) else {
         return false;
     };
     let kind = header[0];
     let is_text = kind == 1;
-    if kind != 0 && !is_text {
+    let is_sound = kind == 4;
+    if kind != 0 && !is_text && !is_sound {
         return false;
     }
     let int_at = |offset: usize| i32::from_le_bytes(header[offset..offset + 4].try_into().unwrap());
@@ -177,7 +202,8 @@ fn common_header(bytes: &[u8], at: usize, index: usize, version: u32, tracks: &[
     let start = int_at(13);
     let period = int_at(17);
     if previous < -1
-        || previous >= index as i32
+        || previous >= count as i32
+        || previous == index as i32
         || !(1..=MAX_FRAMES as i32).contains(&duration)
         || !(0..=MAX_FRAMES as i32).contains(&start)
         || !(0..=MAX_FRAMES as i32).contains(&period)
@@ -185,16 +211,14 @@ fn common_header(bytes: &[u8], at: usize, index: usize, version: u32, tracks: &[
     {
         return false;
     }
-    if previous >= 0 {
-        let predecessor = &tracks[previous as usize];
-        if !matches!(
-            (&predecessor.content, if is_text { 1 } else { 0 }),
-            (TrackContent::Image(_), 0) | (TrackContent::Text { .. }, 1)
-        ) {
-            return false;
-        }
-    }
-    let header_size = if version < 112 { 139 } else { 163 };
+    let _ = tracks;
+    let header_size = if is_sound {
+        28
+    } else if version < 112 {
+        139
+    } else {
+        163
+    };
     let Some(payload) = at.checked_add(header_size) else {
         return false;
     };
@@ -217,7 +241,12 @@ fn common_header(bytes: &[u8], at: usize, index: usize, version: u32, tracks: &[
         return false;
     }
     match kind {
-        0 if content.contains(':') || content.starts_with(['/', '\\']) => return false,
+        0 | 4 if content.contains(':') || content.starts_with(['/', '\\']) => return false,
+        4 => {
+            if bytes.get(content_end..content_end + 18).is_none() {
+                return false;
+            }
+        }
         1 => {
             let Some(style) = bytes.get(content_end..content_end + 19) else {
                 return false;
@@ -268,15 +297,16 @@ pub fn parse(bytes: &[u8]) -> Result<Movie, String> {
         return Err("invalid LCM clip count".into());
     }
     let mut clips: Vec<Track> = Vec::with_capacity(count as usize);
-    let mut duration_frames = 0;
     for index in 0..count as usize {
         let kind = r.take(1)?[0];
         let is_text = kind == 1;
         // Kind 0 = imagen, 1 = texto; el resto (p. ej. 2 legacy / pistas no soportadas)
         // se salta como opaco para no tumbar el cinema entero.
-        let skip_opaque = kind != 0 && !is_text;
+        let skip_opaque = kind != 0 && !is_text && kind != 4;
         let previous_raw = r.int()?;
-        if previous_raw < -1 || previous_raw >= index as i32 {
+        // El predecesor puede estar más adelante en el archivo. Pista: lcm.md
+        // GetStartFromPredecessor; el manual calla → **no confirmado**.
+        if previous_raw < -1 || previous_raw >= count || previous_raw == index as i32 {
             return Err("invalid LCM predecessor reference".into());
         }
         let previous = (previous_raw >= 0).then_some(previous_raw as usize);
@@ -292,39 +322,49 @@ pub fn parse(bytes: &[u8]) -> Result<Movie, String> {
         {
             return Err("invalid LCM clip timing".into());
         }
-        let start = if let Some(prev) = previous {
-            clips[prev]
-                .start
-                .checked_add(clips[prev].duration)
-                .ok_or("LCM timeline overflow")?
-        } else if authored_start >= 0 {
-            authored_start as u32
-        } else {
+        if previous.is_none() && authored_start < 0 {
             return Err("negative LCM clip start".into());
-        };
-        let end = start
-            .checked_add(duration as u32)
-            .ok_or("LCM timeline overflow")?;
-        if end > MAX_FRAMES {
-            return Err("LCM timeline exceeds frame limit".into());
+        }
+        let start = authored_start.max(0) as u32;
+
+        if kind == 4 {
+            let source = r.media()?;
+            let volume_start = r.int()?;
+            let volume_end = r.int()?;
+            let pan_start = r.int()?;
+            let pan_end = r.int()?;
+            let _volume_curve = r.curve()?;
+            let _pan_curve = r.curve()?;
+            clips.push(Track {
+                previous,
+                start,
+                duration: duration as u32,
+                order,
+                pivot: [0, 0],
+                position_start: [0, 0],
+                position_end: [0, 0],
+                position_curve: [0, 0],
+                scale_x: [1.0, 1.0],
+                scale_y: [1.0, 1.0],
+                scale_curve: [0, 0],
+                opacity_start: 255,
+                opacity_end: 255,
+                period: period as u32,
+                flags,
+                content: TrackContent::Sound {
+                    source,
+                    volume_start,
+                    volume_end,
+                    pan_start,
+                    pan_end,
+                },
+            });
+            continue;
         }
 
-        let previous = if previous.is_some_and(|prev| {
-            !matches!(
-                (&clips[prev].content, if is_text { 1 } else { 0 }),
-                (TrackContent::Image(_), 0) | (TrackContent::Text { .. }, 1)
-            )
-        }) {
-            // Predecesor opaco / tipo cruzado: clip suelto, no tumbar el archivo.
-            None
-        } else {
-            previous
-        };
-
         if skip_opaque {
-            duration_frames = duration_frames.max(end);
             clips.push(Track {
-                previous: None,
+                previous,
                 start,
                 duration: duration as u32,
                 order,
@@ -343,7 +383,9 @@ pub fn parse(bytes: &[u8]) -> Result<Movie, String> {
             });
             if index + 1 < count as usize {
                 let next = (r.offset..bytes.len())
-                    .find(|at| common_header(bytes, *at, index + 1, version, &clips))
+                    .find(|at| {
+                        common_header(bytes, *at, index + 1, version, &clips, count as usize)
+                    })
                     .ok_or_else(|| {
                         format!(
                             "could not locate next LCM clip after opaque clip {index} (kind {kind})"
@@ -417,7 +459,6 @@ pub fn parse(bytes: &[u8]) -> Result<Movie, String> {
             ));
         }
         let _ = (angle, clip_start, clip_end, extra);
-        duration_frames = duration_frames.max(end);
         clips.push(Track {
             previous,
             start,
@@ -439,7 +480,7 @@ pub fn parse(bytes: &[u8]) -> Result<Movie, String> {
         if is_text && index + 1 < count as usize {
             let from = r.offset;
             let next = (from..bytes.len())
-                .find(|at| common_header(bytes, *at, index + 1, version, &clips))
+                .find(|at| common_header(bytes, *at, index + 1, version, &clips, count as usize))
                 .ok_or_else(|| {
                     format!("could not locate next LCM text clip after index {index}")
                 })?;
@@ -451,6 +492,7 @@ pub fn parse(bytes: &[u8]) -> Result<Movie, String> {
     if r.offset != bytes.len() {
         return Err("unexpected trailing data in LCM".into());
     }
+    let duration_frames = resolve_starts(&mut clips)?;
     Ok(Movie {
         width: width as u32,
         height: height as u32,
@@ -459,7 +501,106 @@ pub fn parse(bytes: &[u8]) -> Result<Movie, String> {
     })
 }
 
+fn resolve_starts(clips: &mut [Track]) -> Result<u32, String> {
+    let n = clips.len();
+    let authored: Vec<u32> = clips.iter().map(|clip| clip.start).collect();
+    let previous: Vec<Option<usize>> = clips.iter().map(|clip| clip.previous).collect();
+    let duration: Vec<u32> = clips.iter().map(|clip| clip.duration).collect();
+    let mut starts = vec![0u32; n];
+    let mut state = vec![0u8; n];
+    fn visit(
+        index: usize,
+        authored: &[u32],
+        previous: &[Option<usize>],
+        duration: &[u32],
+        starts: &mut [u32],
+        state: &mut [u8],
+    ) -> Result<u32, String> {
+        match state[index] {
+            2 => return Ok(starts[index]),
+            1 => return Err("cyclic LCM predecessor reference".into()),
+            _ => {}
+        }
+        state[index] = 1;
+        let start = if let Some(prev) = previous[index] {
+            let pred = visit(prev, authored, previous, duration, starts, state)?;
+            pred.checked_add(duration[prev])
+                .ok_or("LCM timeline overflow")?
+        } else {
+            authored[index]
+        };
+        let end = start
+            .checked_add(duration[index])
+            .ok_or("LCM timeline overflow")?;
+        if end > MAX_FRAMES {
+            return Err("LCM timeline exceeds frame limit".into());
+        }
+        starts[index] = start;
+        state[index] = 2;
+        Ok(start)
+    }
+    let mut duration_frames = 0;
+    for index in 0..n {
+        let start = visit(
+            index,
+            &authored,
+            &previous,
+            &duration,
+            &mut starts,
+            &mut state,
+        )?;
+        duration_frames = duration_frames.max(start.saturating_add(duration[index]));
+        clips[index].start = start;
+    }
+    // El enlace de interpolación se conserva solo entre pistas del mismo tipo visible.
+    let kinds: Vec<u8> = clips.iter().map(visual_kind).collect();
+    for clip in clips.iter_mut() {
+        if let Some(prev) = clip.previous
+            && kinds[prev] != visual_kind(clip)
+        {
+            clip.previous = None;
+        }
+    }
+    Ok(duration_frames)
+}
+
+fn visual_kind(clip: &Track) -> u8 {
+    match clip.content {
+        TrackContent::Image(_) => 0,
+        TrackContent::Text { .. } => 1,
+        TrackContent::Sound { .. } => 4,
+        TrackContent::Opaque => 255,
+    }
+}
+
 impl Movie {
+    /// Sonidos cuyo inicio cae en `(after, through]`. `after = -1` incluye el frame 0.
+    /// Pista: cinema.md GetSoundEvents; el manual calla → **no confirmado**.
+    pub fn sounds_between(&self, after: i32, through: i32) -> Vec<SoundCue> {
+        self.clips
+            .iter()
+            .enumerate()
+            .filter_map(|(index, clip)| {
+                let TrackContent::Sound {
+                    source,
+                    volume_start,
+                    pan_start,
+                    ..
+                } = &clip.content
+                else {
+                    return None;
+                };
+                let start = clip.start as i32;
+                (start > after && start <= through && !source.is_empty()).then_some(SoundCue {
+                    index,
+                    source: source.clone(),
+                    volume: *volume_start,
+                    pan: *pan_start,
+                })
+            })
+            .collect()
+    }
+
     /// Último clip de imagen que llega al final de la línea, si lo hay.
     /// `REPEAT` repite ese tramo; los clips anteriores no vuelven.
     /// Un cine solo de texto no entra aquí y la línea se repite entera.
@@ -923,6 +1064,133 @@ mod tests {
         let into_b = 96.0 * 1000.0 / 60.0;
         assert_eq!(movie.sprites_at(into_b)[0].media, "b.gal");
         assert!(movie.sprites_at(into_b)[0].shown_ms < 1.0);
+    }
+
+    fn push_image_clip(out: &mut Vec<u8>, previous: i32, duration: i32, start: i32, media: &str) {
+        out.push(0);
+        push_i32(out, previous);
+        push_i32(out, duration);
+        push_i32(out, 0);
+        push_i32(out, start);
+        push_i32(out, 0);
+        push_i32(out, 0);
+        out.extend_from_slice(&[0, 0, 0]);
+        push_point(out, [0, 0]);
+        push_point(out, [0, 0]);
+        push_point(out, [0, 0]);
+        out.extend_from_slice(&[0, 0]);
+        push_real(out, 0.0);
+        push_real(out, 0.0);
+        push_real(out, 1.0);
+        push_real(out, 1.0);
+        out.push(0);
+        push_i32(out, 255);
+        push_i32(out, 255);
+        out.push(0);
+        for _ in 0..4 {
+            push_point(out, [0, 0]);
+        }
+        out.extend_from_slice(&[0, 0]);
+        push_real(out, 1.0);
+        push_real(out, 1.0);
+        out.push(0);
+        for _ in 0..4 {
+            push_i32(out, 0);
+        }
+        push_i32(out, media.len() as i32);
+        out.extend_from_slice(media.as_bytes());
+    }
+
+    fn movie_header(count: i32) -> Vec<u8> {
+        let mut out = b"LiveCinema112".to_vec();
+        push_point(&mut out, [320, 240]);
+        push_i32(&mut out, -1);
+        out.push(0);
+        push_point(&mut out, [0, 0]);
+        push_i32(&mut out, 0);
+        push_i32(&mut out, count);
+        out
+    }
+
+    #[test]
+    fn forward_predecessor_starts_after_the_later_clip() {
+        let mut bytes = movie_header(2);
+        // El primer clip apunta al segundo: empieza cuando termina el segundo.
+        push_image_clip(&mut bytes, 1, 3, 0, "late.gal");
+        push_image_clip(&mut bytes, -1, 2, 0, "root.gal");
+        let movie = parse(&bytes).unwrap();
+        assert_eq!(movie.clips[1].start, 0);
+        assert_eq!(movie.clips[0].start, 2);
+        assert_eq!(movie.duration_frames, 5);
+    }
+
+    #[test]
+    fn parses_a_sound_clip_and_keeps_its_authored_start() {
+        let mut bytes = movie_header(1);
+        bytes.push(4);
+        push_i32(&mut bytes, -1);
+        push_i32(&mut bytes, 4);
+        push_i32(&mut bytes, 0);
+        push_i32(&mut bytes, 2);
+        push_i32(&mut bytes, 0);
+        push_i32(&mut bytes, 0);
+        bytes.extend_from_slice(&[0, 0, 0]);
+        let source = b"click.wav";
+        push_i32(&mut bytes, source.len() as i32);
+        bytes.extend_from_slice(source);
+        push_i32(&mut bytes, 800);
+        push_i32(&mut bytes, 800);
+        push_i32(&mut bytes, -100);
+        push_i32(&mut bytes, -100);
+        bytes.extend_from_slice(&[0, 0]);
+        let movie = parse(&bytes).unwrap();
+        assert_eq!(movie.clips[0].start, 2);
+        assert!(matches!(
+            movie.clips[0].content,
+            TrackContent::Sound {
+                volume_start: 800,
+                pan_start: -100,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn sounds_between_includes_starts_skipped_by_a_large_step() {
+        let movie = Movie {
+            width: 8,
+            height: 8,
+            duration_frames: 10,
+            clips: vec![Track {
+                previous: None,
+                start: 2,
+                duration: 4,
+                order: 0,
+                pivot: [0, 0],
+                position_start: [0, 0],
+                position_end: [0, 0],
+                position_curve: [0, 0],
+                scale_x: [1.0, 1.0],
+                scale_y: [1.0, 1.0],
+                scale_curve: [0, 0],
+                opacity_start: 255,
+                opacity_end: 255,
+                period: 0,
+                flags: [false, false, false],
+                content: TrackContent::Sound {
+                    source: "click.wav".into(),
+                    volume_start: 800,
+                    volume_end: 800,
+                    pan_start: 0,
+                    pan_end: 0,
+                },
+            }],
+        };
+        assert!(movie.sounds_between(-1, 1).is_empty());
+        let cues = movie.sounds_between(1, 4);
+        assert_eq!(cues.len(), 1);
+        assert_eq!(cues[0].source, "click.wav");
+        assert_eq!(cues[0].volume, 800);
     }
 
     #[test]

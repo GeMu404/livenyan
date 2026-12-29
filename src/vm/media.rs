@@ -1,6 +1,6 @@
 use super::{
-    CinemaPlayback, Clock, Pending, State, TimerState, VIDEO_EXTS, VideoFrame, VideoFramePair,
-    VideoPlayback, Vm, video_pair_progress,
+    CinemaPlayback, Clock, Event, Pending, State, TimerState, VIDEO_EXTS, VideoFrame,
+    VideoFramePair, VideoPlayback, Vm, resolve_system_sound, video_pair_progress, volume_gain,
 };
 use crate::assets::{Asset, IMAGE_EXTS};
 use crate::lsb::expr::Value;
@@ -675,6 +675,7 @@ impl Vm {
     }
 
     pub(crate) fn update_cinemas(&mut self) {
+        self.emit_cinema_sounds();
         let done = self
             .one_shot_cinemas()
             .into_iter()
@@ -703,6 +704,52 @@ impl Vm {
                 o.props.insert(Prop::PLAYING, Value::Bool(false));
             }
             self.fire(&n, Prop::ONPLAYEND, vec![]);
+        }
+    }
+
+    fn emit_cinema_sounds(&mut self) {
+        let names = self.cinema_names();
+        for name in names {
+            let Some(Clock::Cinema {
+                movie: Some(playback),
+                ..
+            }) = self.clocks.get(&name)
+            else {
+                continue;
+            };
+            let ms = playback.playhead_ms(self.now);
+            let frame = ((ms.max(0.0) * 60.0 / 1000.0).round() as i32)
+                .min(playback.movie.duration_frames.saturating_sub(1) as i32);
+            let after = if frame < playback.last_sound_frame {
+                -1
+            } else {
+                playback.last_sound_frame
+            };
+            let cues = playback.movie.sounds_between(after, frame);
+            if let Some(Clock::Cinema {
+                movie: Some(playback),
+                ..
+            }) = self.clocks.get_mut(&name)
+            {
+                playback.last_sound_frame = frame;
+            }
+            for cue in cues {
+                let Some(file) = resolve_system_sound(self.assets.data(), &cue.source) else {
+                    self.warn(
+                        &format!("snd:{}", cue.source),
+                        &format!("sound not found: {}", cue.source),
+                    );
+                    continue;
+                };
+                self.assets.request(&file);
+                self.events.push(Event::PlaySound {
+                    channel: format!("{name}#{}", cue.index),
+                    file,
+                    volume: volume_gain(f64::from(cue.volume)),
+                    pan: cue.pan,
+                    repeat: false,
+                });
+            }
         }
     }
 
@@ -867,6 +914,7 @@ impl Vm {
                     started_at: self.now,
                     duration_ms,
                     repeat,
+                    last_sound_frame: -1,
                 }),
             },
         );
@@ -1082,6 +1130,7 @@ mod tests {
             started_at: 0.0,
             duration_ms: 160.0 * frame,
             repeat: true,
+            last_sound_frame: -1,
         };
         assert_eq!(playback.sprites_at(10.0)[0].media, "a.gal");
         let late = 96.0 * frame + 64.0 * frame * 2.0 + 10.0;
