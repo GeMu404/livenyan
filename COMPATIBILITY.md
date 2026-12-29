@@ -99,7 +99,7 @@ Ids: `src/lsb/names.rs`. Parse: `src/lsb/mod.rs`.
 | 30 | Button | `ok` | Botón | | |
 | 31–35 | While* / Break / Continue | `ok` | Bucles | WhileInit/WhileLoop siguen en el mismo frame; el presupuesto corta | Pista: port Android / livemaker_player COMP-SAVEFLOW-01 |
 | 36–37 | ParticleNew / FireNew | `placeholder` | FX | Solo objeto | |
-| 38–39 | GameSave / GameLoad | `ok` | Save slots | Snapshot de globals (con arrays), escena, cabinets, pila y grupos `PushVar`. Slots `NySave103` siguen cargando | `file.html` 現在の状態 |
+| 38–39 | GameSave / GameLoad | `ok` | Save slots | Snapshot de globals (con arrays), escena, cabinets, pila y grupos `PushVar`. Slots `NySave103`/`NySave104` siguen cargando; `NySave105` guarda el `CmdType` de cada objeto | `file.html` 現在の状態 |
 | 40 | PCReset | `ok` | PC → Page; AllClear = stack | `step_pc_reset` | **fuente primaria** `sequence.html`「PCリセット」 |
 | 41 | Reset | `ok` / `no confirmado` | Wipe escena + vars (≠ status) + stack → Page | `step_reset`; status = scope 3. Conserva el búfer `PushVar` (manual calla; pista livemaker_player) | **fuente primaria** `sequence.html`「リセット」 |
 | 42 | Sound | `ok` / `partial` | Audio canal | Cada canal conserva su volumen; `PR_VOLUME` 0–1000 y `PR_PAN`/`BALANCE` −10000–10000 (`media.html`). Curva de pan lineal: **no confirmado**. MIDI (`.mid`/`.midi`) se sintetiza a PCM (**I16**); `tutorial01.html` lista MIDI entre los sonidos | SDL3 |
@@ -216,6 +216,7 @@ Diseño estable: **no** son bugs ni “hasta que haya 1:1”.
 | DELETESTACK | `ok` / `no confirmado` | Índice 0～ en orden de apilado; no quita el frame actual (pista livemaker_player) |
 | LISTSAVECAPTION | `ok` | Títulos y números de slots con caption; devuelve el recuento (`calc.html`) |
 | CREATEOBJECT / DELETEOBJECT | `ok` / `no confirmado` | Crea/borra el componente. `LT_BOX` = 2 por índice NativeKinds (pista livemaker_player) |
+| LISTCOMPO | `ok` / `no confirmado` | Tipo (`LT_NONE` = todas), padre (`""` = 表, `BACKSURFACE` = 裏, omitido/`ALL` = todos), recursivo omitido = FALSE (`calc.html`). Sin coincidencias: array vacío (el runtime que deja una celda vacía es pista livemaker_player). Los números `LT_*` siguen el índice NativeKinds |
 | SELECT* / EXTRACTFILE / IME / ALERT | `noop` | Sin UI de host: FALSE + warn |
 | STRINGTOARRAY | `ok` | Parte por salto o separador; vacío → una celda (`calc.html`) |
 | SETARRAY / GETARRAYSIZE | `ok` | SetArray fija tamaños, también 2D. GetArraySize sin dim = celdas; dim 0 = último índice (`calc.html`) |

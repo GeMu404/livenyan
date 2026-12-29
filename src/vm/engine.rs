@@ -119,13 +119,19 @@ impl Env for Vm {
             // docs/livenovel/calc.html: ListCompo(var[, tipo[, padre[, recursivo]]]).
             // Sin padre (o "ALL"): todos. Padre "": frente. Tipo 0 / omitido: todas las clases.
             Func::LISTCOMPO => {
-                let recursive = a.get(3).map(|v| v.truthy()).unwrap_or(false);
+                // calc.html: ② LT_NONE = todas; ③ "" = 表, BACKSURFACE = 裏,
+                // omitido/"ALL" = todos; ④ recursivo, omitido = FALSE.
+                let lt = a.get(1).map(Value::as_int).unwrap_or(0);
                 let parent = a.get(2).map(|v| v.as_str());
-                let list = match parent {
-                    None => self.scene.names(),
-                    Some(p) if p.eq_ignore_ascii_case("ALL") => self.scene.names(),
-                    Some(p) => self.scene.children(&p, recursive),
-                };
+                let recursive = a.get(3).map(|v| v.truthy()).unwrap_or(false);
+                let mut list = self.scene.list_compo(parent.as_deref(), recursive);
+                if lt != 0 {
+                    list.retain(|name| {
+                        self.scene
+                            .get(name)
+                            .is_some_and(|object| lt_from_cmd(object.cmd) == Some(lt))
+                    });
+                }
                 let n = list.len() as i64;
                 if let Some(Param::Var(var)) = raw.first() {
                     let var = var.clone();
@@ -339,8 +345,12 @@ impl Env for Vm {
                 if let Some(parent) = a.get(2) {
                     props.insert(Prop::PARENT, Value::Str(parent.as_str()));
                 }
-                self.scene
-                    .create(&name, crate::scene::Kind::from_cmd(kind as u8), props);
+                self.scene.create_as(
+                    &name,
+                    crate::scene::Kind::from_cmd(kind as u8),
+                    kind as u8,
+                    props,
+                );
                 self.object_defined(&name);
                 Value::Bool(true)
             }
@@ -589,6 +599,36 @@ fn named_const(name: &str) -> Option<Value> {
         "LT_CABINET" => 27,
         _ => return None,
     }))
+}
+
+/// Inverso de `cmd_from_lt`. `LT_*` por índice NativeKinds → **no confirmado**.
+fn lt_from_cmd(cmd: u8) -> Option<i64> {
+    Some(match CmdType::from(cmd) {
+        CmdType::BoxNew => 2,
+        CmdType::Button => 3,
+        CmdType::Cinema => 4,
+        CmdType::EditNew => 5,
+        CmdType::FireNew => 6,
+        CmdType::ImgNew => 8,
+        CmdType::Caption => 9,
+        CmdType::MemoNew => 11,
+        CmdType::Menu => 12,
+        CmdType::MesNew => 13,
+        CmdType::ParticleNew => 14,
+        CmdType::Timer => 15,
+        CmdType::Movie => 16,
+        CmdType::Sound => 17,
+        CmdType::MapImgNew => 18,
+        CmdType::WaveNew => 19,
+        CmdType::TileNew => 20,
+        CmdType::SliderNew => 21,
+        CmdType::ScrollbarNew => 22,
+        CmdType::GaugeNew => 23,
+        CmdType::CGCaption => 24,
+        CmdType::PrevMenuNew => 25,
+        CmdType::PropMotion => 26,
+        _ => return None,
+    })
 }
 
 fn cmd_from_lt(lt: i64) -> Option<CmdType> {

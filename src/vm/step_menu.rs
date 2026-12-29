@@ -121,7 +121,8 @@ impl Vm {
         props
             .entry(Prop::ORIGHEIGHT)
             .or_insert(Value::Int(menu_height));
-        self.scene.create(&name, Kind::Menu, props);
+        self.scene
+            .create_as(&name, Kind::Menu, crate::lsb::CmdType::Menu as u8, props);
         self.fire(&name, Prop::ONOPENING, vec![]);
         // El script sigue: SetCheck, el título y el Flip van después del Menu.
         // El menú queda modal (el clic entra por choose) sin congelar la VM.

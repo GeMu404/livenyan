@@ -47,7 +47,8 @@ impl Vm {
             }),
             None => self.warn(&format!("snd:{src}"), &format!("sound not found: {src}")),
         }
-        self.scene.create(&ch, Kind::Other(c.kind), props);
+        self.scene
+            .create_as(&ch, Kind::Other(c.kind), c.kind, props);
         detail
     }
 
@@ -146,7 +147,8 @@ impl Vm {
                 None
             }
         };
-        self.scene.create(&name, Kind::Movie, props);
+        self.scene
+            .create_as(&name, Kind::Movie, crate::lsb::CmdType::Movie as u8, props);
         if let Some(playback) = playback {
             self.clocks.insert(name.clone(), Clock::Video(playback));
         }

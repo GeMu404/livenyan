@@ -22,6 +22,23 @@ fn is_visual_kind(kind: Kind) -> bool {
     !matches!(kind, Kind::Other(_))
 }
 
+/// Comando por defecto cuando el creador solo informa el `Kind`.
+pub fn cmd_from_kind(kind: Kind) -> u8 {
+    match kind {
+        Kind::Image => CmdType::ImgNew as u8,
+        Kind::Movie => CmdType::Movie as u8,
+        Kind::Message => CmdType::MesNew as u8,
+        Kind::Box => CmdType::BoxNew as u8,
+        Kind::Tile => CmdType::TileNew as u8,
+        Kind::Button => CmdType::Button as u8,
+        Kind::Edit => CmdType::EditNew as u8,
+        Kind::Caption => CmdType::Caption as u8,
+        Kind::Slider => CmdType::SliderNew as u8,
+        Kind::Menu => CmdType::Menu as u8,
+        Kind::Other(cmd) => cmd,
+    }
+}
+
 fn duplicate_suffix(name: &str) -> (&str, u32) {
     if let Some((base, suffix)) = name.rsplit_once('_')
         && let Ok(n) = suffix.parse::<u32>()
@@ -153,6 +170,8 @@ pub struct Anim {
 pub struct Obj {
     pub name: String,
     pub kind: Kind,
+    /// Comando LSB que lo creó. Distingue Cinema/MapImg/Slider… que `Kind` agrupa.
+    pub cmd: u8,
     pub seq: u64,
     pub props: HashMap<u8, Value>,
     /// Texto acumulado (objetos de mensaje).
@@ -181,6 +200,7 @@ impl Obj {
         Self {
             name,
             kind,
+            cmd: cmd_from_kind(kind),
             seq,
             props,
             text: vec![],
@@ -242,6 +262,7 @@ impl Obj {
         Self {
             name,
             kind,
+            cmd: cmd_from_kind(kind),
             seq,
             props,
             text,
@@ -523,6 +544,10 @@ impl Scene {
     }
 
     pub fn create(&mut self, name: &str, kind: Kind, props: HashMap<u8, Value>) {
+        self.create_as(name, kind, cmd_from_kind(kind), props);
+    }
+
+    pub fn create_as(&mut self, name: &str, kind: Kind, cmd: u8, props: HashMap<u8, Value>) {
         // Recrear un visual conserva la instancia anterior como `nombre_2`.
         // Pista: livemaker_player `16DA58`; el manual calla → **no confirmado**.
         // Los no visuales siguen actualizándose en su sitio.
@@ -550,6 +575,7 @@ impl Scene {
                 }
             };
         let mut object = Obj::blank(name.to_string(), kind, seq, props);
+        object.cmd = cmd;
         object.text = text;
         object.shown = shown;
         object.text_rev = text_rev;
@@ -667,6 +693,47 @@ impl Scene {
             .filter(|object| !self.on_back(&object.name))
             .map(|object| object.name.clone())
             .collect()
+    }
+
+    /// `calc.html` ListCompo: padre omitido/`ALL` = todos; `""` = 表; `BACKSURFACE` = 裏.
+    /// Recursivo FALSE: solo los pegados a ese padre.
+    pub fn list_compo(&self, parent: Option<&str>, recursive: bool) -> Vec<String> {
+        let mut objects: Vec<&Obj> = match parent {
+            None => self.live().collect(),
+            Some(p) if p.eq_ignore_ascii_case("ALL") => self.live().collect(),
+            Some("") => self.surface_members(false, recursive),
+            Some(p) if is_backsurface_parent(p) => self.surface_members(true, recursive),
+            Some(p) => {
+                let names = self.children(p, recursive);
+                names
+                    .iter()
+                    .filter_map(|name| self.live_ref(name))
+                    .collect()
+            }
+        };
+        objects.sort_by_key(|object| object.seq);
+        objects
+            .into_iter()
+            .map(|object| object.name.clone())
+            .collect()
+    }
+
+    fn surface_members(&self, back: bool, recursive: bool) -> Vec<&Obj> {
+        self.live()
+            .filter(|object| self.on_back(&object.name) == back)
+            .filter(|object| recursive || self.attached_to_surface(object, back))
+            .collect()
+    }
+
+    fn attached_to_surface(&self, object: &Obj, back: bool) -> bool {
+        let parent = object.str(Prop::PARENT);
+        if is_surface_parent(&parent) {
+            return true;
+        }
+        match self.live_ref(&parent) {
+            None => true,
+            Some(parent) => self.on_back(&parent.name) != back,
+        }
     }
 
     pub fn archived(&self, name: &str) -> bool {
@@ -1055,6 +1122,7 @@ mod tests {
         Obj {
             name: "thumb".into(),
             kind: Kind::Image,
+            cmd: CmdType::ImgNew as u8,
             seq: 1,
             props,
             text: vec![],

@@ -192,7 +192,8 @@ impl Vm {
             props.entry(Prop::WIDTH).or_insert(Value::Int(w as i64));
             props.entry(Prop::HEIGHT).or_insert(Value::Int(h as i64));
         }
-        self.scene.create(&name, Kind::from_cmd(c.kind), props);
+        self.scene
+            .create_as(&name, Kind::from_cmd(c.kind), c.kind, props);
         // Después de create: ObjDel deja el slot en Gone y watch_anim no
         // encuentra objeto. Si corre antes, el GAL nuevo nace sin anim y
         // se queda en el frame 0 (las preview de PrevMenu no pasan por aquí).

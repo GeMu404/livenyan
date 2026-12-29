@@ -2451,6 +2451,83 @@ fn listcompo_without_parent_lists_all_live_components() {
 }
 
 #[test]
+fn listcompo_filters_type_parent_surface_and_recursion() {
+    let mut vm = fixture_vm();
+    vm.scene.create("box", Kind::Box, HashMap::new());
+    vm.scene.create(
+        "child",
+        Kind::Image,
+        HashMap::from([(Prop::PARENT, Value::Str("box".into()))]),
+    );
+    vm.scene.create(
+        "back",
+        Kind::Box,
+        HashMap::from([(Prop::PARENT, Value::Str(BACKSURFACE.into()))]),
+    );
+    // calc.html: ListCompo sin padre enumera todos, también 裏.
+    let n = vm.call_engine(Func::LISTCOMPO, &[], &[Param::Var("all".into())]);
+    assert_eq!(n, Some(Value::Int(3)));
+    // "" = 表; recursivo omitido = FALSE: el hijo de "box" no entra.
+    let n = vm.call_engine(
+        Func::LISTCOMPO,
+        &[
+            Value::Str("front".into()),
+            Value::Int(0),
+            Value::Str(String::new()),
+        ],
+        &[Param::Var("front".into())],
+    );
+    assert_eq!(n, Some(Value::Int(1)));
+    assert_eq!(
+        vm.lookup("front"),
+        Some(&Value::Array(vec![Value::Str("box".into())]))
+    );
+    let n = vm.call_engine(
+        Func::LISTCOMPO,
+        &[
+            Value::Str("front_all".into()),
+            Value::Int(0),
+            Value::Str(String::new()),
+            Value::Bool(true),
+        ],
+        &[Param::Var("front_all".into())],
+    );
+    assert_eq!(n, Some(Value::Int(2)));
+    // BACKSURFACE = 裏.
+    let n = vm.call_engine(
+        Func::LISTCOMPO,
+        &[
+            Value::Str("back".into()),
+            Value::Int(0),
+            Value::Str(BACKSURFACE.into()),
+        ],
+        &[Param::Var("back".into())],
+    );
+    assert_eq!(n, Some(Value::Int(1)));
+    assert_eq!(
+        vm.lookup("back"),
+        Some(&Value::Array(vec![Value::Str("back".into())]))
+    );
+    // LT_BOX = 2 (índice NativeKinds, **no confirmado**).
+    let n = vm.call_engine(
+        Func::LISTCOMPO,
+        &[
+            Value::Str("boxes".into()),
+            Value::Int(2),
+            Value::Str("ALL".into()),
+        ],
+        &[Param::Var("boxes".into())],
+    );
+    assert_eq!(n, Some(Value::Int(2)));
+    let Some(Value::Array(names)) = vm.lookup("boxes").cloned() else {
+        panic!("boxes");
+    };
+    let mut got: Vec<_> = names.iter().map(Value::as_str).collect();
+    got.sort();
+    assert_eq!(got, vec!["back", "box"]);
+}
+
+#[test]
 fn call_params_are_read_from_paramstr() {
     let mut vm = fixture_vm();
     assert!(vm.goto_script(

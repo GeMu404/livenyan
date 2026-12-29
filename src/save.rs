@@ -10,10 +10,12 @@ use std::path::{Path, PathBuf};
 
 use crate::archive::{decompress, parse_directory, write_vf_archive};
 use crate::lsb::expr::Value;
+use crate::scene::{Kind, cmd_from_kind};
 use crate::util::{cp932, to_cp932};
 
 const SAVE_MAGIC: &[u8] = b"NySave103\x00";
 const SAVE_MAGIC_104: &[u8] = b"NySave104\x00";
+const SAVE_MAGIC_105: &[u8] = b"NySave105\x00";
 
 /// Entrada deserializada de un slot de guardado.
 #[derive(Debug, Clone)]
@@ -43,6 +45,8 @@ pub struct SavedObject {
     pub name: String,
     pub kind: u8,
     pub kind_other: u8,
+    /// Comando LSB (`CmdType`). Ausente en `NySave104`: se infiere del `Kind`.
+    pub cmd: u8,
     pub seq: u64,
     pub props: HashMap<u8, Value>,
     pub text: Vec<SavedText>,
@@ -237,7 +241,7 @@ pub fn decode_status_variables(data: &[u8]) -> io::Result<HashMap<String, Value>
 pub fn encode_game_save_slot(slot: &SaveSlot) -> Vec<u8> {
     let mut out = Vec::new();
     if slot.snapshot.is_some() {
-        out.extend_from_slice(SAVE_MAGIC_104);
+        out.extend_from_slice(SAVE_MAGIC_105);
     } else {
         out.extend_from_slice(SAVE_MAGIC);
     }
@@ -268,9 +272,12 @@ pub fn encode_game_save_slot(slot: &SaveSlot) -> Vec<u8> {
 
 /// Decodifica una entrada `GAMESAVEDATA<slot>`.
 pub fn decode_game_save_slot(data: &[u8]) -> io::Result<SaveSlot> {
+    let magic_105 = data.starts_with(SAVE_MAGIC_105);
     let magic_104 = data.starts_with(SAVE_MAGIC_104);
-    if data.starts_with(SAVE_MAGIC) || magic_104 {
-        let mut pos = if magic_104 {
+    if data.starts_with(SAVE_MAGIC) || magic_104 || magic_105 {
+        let mut pos = if magic_105 {
+            SAVE_MAGIC_105.len()
+        } else if magic_104 {
             SAVE_MAGIC_104.len()
         } else {
             SAVE_MAGIC.len()
@@ -298,11 +305,11 @@ pub fn decode_game_save_slot(data: &[u8]) -> io::Result<SaveSlot> {
         pos += 4;
         let mut globals = decode_status_variables(&data[pos..pos + vars_len])?;
         pos += vars_len;
-        let snapshot = if magic_104 && pos + 4 <= data.len() {
+        let snapshot = if (magic_104 || magic_105) && pos + 4 <= data.len() {
             let snap_len = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
             pos += 4;
             if pos + snap_len <= data.len() {
-                decode_snapshot(&data[pos..pos + snap_len]).ok()
+                decode_snapshot(&data[pos..pos + snap_len], magic_105).ok()
             } else {
                 None
             }
@@ -605,6 +612,7 @@ fn encode_object(out: &mut Vec<u8>, object: &SavedObject) {
     put_str(out, &object.name);
     out.push(object.kind);
     out.push(object.kind_other);
+    out.push(object.cmd);
     out.extend_from_slice(&object.seq.to_le_bytes());
     put_u32(out, object.props.len() as u32);
     for (id, value) in &object.props {
@@ -632,9 +640,26 @@ fn encode_object(out: &mut Vec<u8>, object: &SavedObject) {
     out.extend_from_slice(&object.born.to_le_bytes());
 }
 
-fn decode_object(data: &[u8], pos: &mut usize) -> io::Result<SavedObject> {
+fn kind_from_saved(kind: u8, other: u8) -> Kind {
+    match kind {
+        0 => Kind::Image,
+        1 => Kind::Message,
+        2 => Kind::Box,
+        3 => Kind::Tile,
+        4 => Kind::Button,
+        5 => Kind::Slider,
+        6 => Kind::Edit,
+        7 => Kind::Caption,
+        8 => Kind::Menu,
+        9 => Kind::Movie,
+        _ => Kind::Other(other),
+    }
+}
+
+fn decode_object(data: &[u8], pos: &mut usize, with_cmd: bool) -> io::Result<SavedObject> {
     let name = get_str(data, pos)?;
-    if *pos + 2 > data.len() {
+    let header = if with_cmd { 3 } else { 2 };
+    if *pos + header > data.len() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "snapshot truncated",
@@ -642,7 +667,12 @@ fn decode_object(data: &[u8], pos: &mut usize) -> io::Result<SavedObject> {
     }
     let kind = data[*pos];
     let kind_other = data[*pos + 1];
-    *pos += 2;
+    let cmd = if with_cmd {
+        data[*pos + 2]
+    } else {
+        cmd_from_kind(kind_from_saved(kind, kind_other))
+    };
+    *pos += header;
     if *pos + 8 > data.len() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -714,6 +744,7 @@ fn decode_object(data: &[u8], pos: &mut usize) -> io::Result<SavedObject> {
         name,
         kind,
         kind_other,
+        cmd,
         seq,
         props,
         text,
@@ -766,7 +797,7 @@ fn encode_snapshot(snapshot: &GameSnapshot) -> Vec<u8> {
     out
 }
 
-fn decode_snapshot(data: &[u8]) -> io::Result<GameSnapshot> {
+fn decode_snapshot(data: &[u8], with_cmd: bool) -> io::Result<GameSnapshot> {
     let mut pos = 0;
     let globals = decode_map_values(data, &mut pos)?;
     let scope_n = get_u32(data, &mut pos)? as usize;
@@ -778,7 +809,7 @@ fn decode_snapshot(data: &[u8]) -> io::Result<GameSnapshot> {
     let obj_n = get_u32(data, &mut pos)? as usize;
     let mut objects = Vec::with_capacity(obj_n);
     for _ in 0..obj_n {
-        objects.push(decode_object(data, &mut pos)?);
+        objects.push(decode_object(data, &mut pos, with_cmd)?);
     }
     let cab_n = get_u32(data, &mut pos)? as usize;
     let mut cabinets = HashMap::new();
@@ -787,7 +818,7 @@ fn decode_snapshot(data: &[u8]) -> io::Result<GameSnapshot> {
         let n = get_u32(data, &mut pos)? as usize;
         let mut objects = Vec::with_capacity(n);
         for _ in 0..n {
-            objects.push(decode_object(data, &mut pos)?);
+            objects.push(decode_object(data, &mut pos, with_cmd)?);
         }
         cabinets.insert(name, objects);
     }

@@ -223,6 +223,7 @@ fn save_object(object: &Obj) -> SavedObject {
         name: object.name.clone(),
         kind,
         kind_other,
+        cmd: object.cmd,
         seq: object.seq,
         props: object.props.clone(),
         text: object
@@ -249,9 +250,10 @@ fn load_object(saved: SavedObject) -> Obj {
     props
         .entry(Prop::NAME)
         .or_insert_with(|| Value::Str(saved.name.clone()));
-    Obj::restored(
+    let kind = kind_from_tag(saved.kind, saved.kind_other);
+    let mut object = Obj::restored(
         saved.name,
-        kind_from_tag(saved.kind, saved.kind_other),
+        kind,
         saved.seq,
         props,
         saved
@@ -267,5 +269,7 @@ fn load_object(saved: SavedObject) -> Obj {
         saved.frame,
         saved.archived,
         saved.born,
-    )
+    );
+    object.cmd = saved.cmd;
+    object
 }
