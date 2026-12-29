@@ -282,36 +282,22 @@ pub fn decode_game_save_slot(data: &[u8]) -> io::Result<SaveSlot> {
         } else {
             SAVE_MAGIC.len()
         };
-        if pos + 4 > data.len() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "save slot truncated",
-            ));
-        }
-        let cap_len = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
-        pos += 4;
-        let caption = String::from_utf8_lossy(&data[pos..pos + cap_len]).into_owned();
-        pos += cap_len;
-
-        let page_len = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
-        pos += 4;
-        let page = String::from_utf8_lossy(&data[pos..pos + page_len]).into_owned();
-        pos += page_len;
-
-        let label = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap());
-        pos += 4;
-
-        let vars_len = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
-        pos += 4;
-        let mut globals = decode_status_variables(&data[pos..pos + vars_len])?;
-        pos += vars_len;
-        let snapshot = if (magic_104 || magic_105) && pos + 4 <= data.len() {
-            let snap_len = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
-            pos += 4;
-            if pos + snap_len <= data.len() {
-                decode_snapshot(&data[pos..pos + snap_len], magic_105).ok()
-            } else {
-                None
+        let caption = get_str(data, &mut pos)?;
+        let page = get_str(data, &mut pos)?;
+        let label = get_u32(data, &mut pos)?;
+        let vars = get_bytes(data, &mut pos)?;
+        let mut globals = decode_status_variables(vars)?;
+        let snapshot = if magic_104 || magic_105 {
+            let snap = get_bytes(data, &mut pos).map_err(|e| {
+                log::warn!("GameLoad: snapshot length missing ({e})");
+                e
+            })?;
+            match decode_snapshot(snap, magic_105) {
+                Ok(snapshot) => Some(snapshot),
+                Err(e) => {
+                    log::warn!("GameLoad: damaged snapshot discarded ({e})");
+                    return Err(e);
+                }
             }
         } else {
             None
@@ -470,28 +456,35 @@ fn put_str(out: &mut Vec<u8>, s: &str) {
     put_bytes(out, s.as_bytes());
 }
 
-fn get_u32(data: &[u8], pos: &mut usize) -> io::Result<u32> {
-    if *pos + 4 > data.len() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "snapshot truncated",
-        ));
+fn truncated() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "snapshot truncated")
+}
+
+fn need(data: &[u8], pos: usize, n: usize) -> io::Result<usize> {
+    pos.checked_add(n)
+        .filter(|&end| end <= data.len())
+        .ok_or_else(truncated)
+}
+
+fn count_fits(n: usize, data: &[u8], pos: usize) -> io::Result<usize> {
+    if n > data.len().saturating_sub(pos) {
+        return Err(truncated());
     }
-    let n = u32::from_le_bytes(data[*pos..*pos + 4].try_into().unwrap());
-    *pos += 4;
+    Ok(n)
+}
+
+fn get_u32(data: &[u8], pos: &mut usize) -> io::Result<u32> {
+    let end = need(data, *pos, 4)?;
+    let n = u32::from_le_bytes(data[*pos..end].try_into().unwrap());
+    *pos = end;
     Ok(n)
 }
 
 fn get_bytes<'a>(data: &'a [u8], pos: &mut usize) -> io::Result<&'a [u8]> {
     let n = get_u32(data, pos)? as usize;
-    if *pos + n > data.len() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "snapshot truncated",
-        ));
-    }
-    let bytes = &data[*pos..*pos + n];
-    *pos += n;
+    let end = need(data, *pos, n)?;
+    let bytes = &data[*pos..end];
+    *pos = end;
     Ok(bytes)
 }
 
@@ -528,45 +521,36 @@ fn encode_value(out: &mut Vec<u8>, value: &Value) {
     }
 }
 
+/// Tope de anidado al leer un valor. Un save hostil no debe desbordar la pila.
+const MAX_VALUE_DEPTH: u8 = 64;
+
 fn decode_value(data: &[u8], pos: &mut usize) -> io::Result<Value> {
+    decode_value_at(data, pos, 0)
+}
+
+fn decode_value_at(data: &[u8], pos: &mut usize, depth: u8) -> io::Result<Value> {
     if *pos >= data.len() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "snapshot truncated",
-        ));
+        return Err(truncated());
     }
     let tag = data[*pos];
     *pos += 1;
     Ok(match tag {
         0 => Value::Empty,
         1 => {
-            if *pos + 8 > data.len() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "snapshot truncated",
-                ));
-            }
-            let v = i64::from_le_bytes(data[*pos..*pos + 8].try_into().unwrap());
-            *pos += 8;
+            let end = need(data, *pos, 8)?;
+            let v = i64::from_le_bytes(data[*pos..end].try_into().unwrap());
+            *pos = end;
             Value::Int(v)
         }
         2 => {
-            if *pos + 8 > data.len() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "snapshot truncated",
-                ));
-            }
-            let v = f64::from_le_bytes(data[*pos..*pos + 8].try_into().unwrap());
-            *pos += 8;
+            let end = need(data, *pos, 8)?;
+            let v = f64::from_le_bytes(data[*pos..end].try_into().unwrap());
+            *pos = end;
             Value::Float(v)
         }
         3 => {
             if *pos >= data.len() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "snapshot truncated",
-                ));
+                return Err(truncated());
             }
             let v = data[*pos] != 0;
             *pos += 1;
@@ -574,10 +558,16 @@ fn decode_value(data: &[u8], pos: &mut usize) -> io::Result<Value> {
         }
         4 => Value::Str(get_str(data, pos)?),
         5 => {
-            let n = get_u32(data, pos)? as usize;
-            let mut items = Vec::with_capacity(n);
+            if depth >= MAX_VALUE_DEPTH {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "snapshot value depth",
+                ));
+            }
+            let n = count_fits(get_u32(data, pos)? as usize, data, *pos)?;
+            let mut items = Vec::new();
             for _ in 0..n {
-                items.push(decode_value(data, pos)?);
+                items.push(decode_value_at(data, pos, depth + 1)?);
             }
             Value::Array(items)
         }
@@ -599,7 +589,7 @@ fn encode_map_values(out: &mut Vec<u8>, map: &HashMap<String, Value>) {
 }
 
 fn decode_map_values(data: &[u8], pos: &mut usize) -> io::Result<HashMap<String, Value>> {
-    let n = get_u32(data, pos)? as usize;
+    let n = count_fits(get_u32(data, pos)? as usize, data, *pos)?;
     let mut map = HashMap::new();
     for _ in 0..n {
         let k = get_str(data, pos)?;
@@ -685,21 +675,18 @@ fn decode_object(data: &[u8], pos: &mut usize, with_cmd: bool) -> io::Result<Sav
     }
     let seq = u64::from_le_bytes(data[*pos..*pos + 8].try_into().unwrap());
     *pos += 8;
-    let prop_n = get_u32(data, pos)? as usize;
+    let prop_n = count_fits(get_u32(data, pos)? as usize, data, *pos)?;
     let mut props = HashMap::new();
     for _ in 0..prop_n {
         if *pos >= data.len() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "snapshot truncated",
-            ));
+            return Err(truncated());
         }
         let id = data[*pos];
         *pos += 1;
         props.insert(id, decode_value(data, pos)?);
     }
-    let text_n = get_u32(data, pos)? as usize;
-    let mut text = Vec::with_capacity(text_n);
+    let text_n = count_fits(get_u32(data, pos)? as usize, data, *pos)?;
+    let mut text = Vec::new();
     for _ in 0..text_n {
         if *pos >= data.len() {
             return Err(io::Error::new(
@@ -804,37 +791,37 @@ fn encode_snapshot(snapshot: &GameSnapshot) -> Vec<u8> {
 fn decode_snapshot(data: &[u8], with_cmd: bool) -> io::Result<GameSnapshot> {
     let mut pos = 0;
     let globals = decode_map_values(data, &mut pos)?;
-    let scope_n = get_u32(data, &mut pos)? as usize;
+    let scope_n = count_fits(get_u32(data, &mut pos)? as usize, data, pos)?;
     let mut global_scopes = HashMap::new();
     for _ in 0..scope_n {
         let k = get_str(data, &mut pos)?;
         global_scopes.insert(k, get_u32(data, &mut pos)?);
     }
-    let obj_n = get_u32(data, &mut pos)? as usize;
-    let mut objects = Vec::with_capacity(obj_n);
+    let obj_n = count_fits(get_u32(data, &mut pos)? as usize, data, pos)?;
+    let mut objects = Vec::new();
     for _ in 0..obj_n {
         objects.push(decode_object(data, &mut pos, with_cmd)?);
     }
-    let cab_n = get_u32(data, &mut pos)? as usize;
+    let cab_n = count_fits(get_u32(data, &mut pos)? as usize, data, pos)?;
     let mut cabinets = HashMap::new();
     for _ in 0..cab_n {
         let name = get_str(data, &mut pos)?;
-        let n = get_u32(data, &mut pos)? as usize;
-        let mut objects = Vec::with_capacity(n);
+        let n = count_fits(get_u32(data, &mut pos)? as usize, data, pos)?;
+        let mut objects = Vec::new();
         for _ in 0..n {
             objects.push(decode_object(data, &mut pos, with_cmd)?);
         }
         cabinets.insert(name, objects);
     }
-    let frame_n = get_u32(data, &mut pos)? as usize;
-    let mut frames = Vec::with_capacity(frame_n);
+    let frame_n = count_fits(get_u32(data, &mut pos)? as usize, data, pos)?;
+    let mut frames = Vec::new();
     for _ in 0..frame_n {
         let script = get_str(data, &mut pos)?;
         let pc = get_u32(data, &mut pos)?;
         let locals = decode_map_values(data, &mut pos)?;
         let result_var = get_str(data, &mut pos)?;
-        let param_n = get_u32(data, &mut pos)? as usize;
-        let mut params = Vec::with_capacity(param_n);
+        let param_n = count_fits(get_u32(data, &mut pos)? as usize, data, pos)?;
+        let mut params = Vec::new();
         for _ in 0..param_n {
             params.push(decode_value(data, &mut pos)?);
         }
@@ -848,10 +835,10 @@ fn decode_snapshot(data: &[u8], with_cmd: bool) -> io::Result<GameSnapshot> {
     }
     let mut var_stack = Vec::new();
     if pos < data.len() {
-        let groups = get_u32(data, &mut pos)? as usize;
+        let groups = count_fits(get_u32(data, &mut pos)? as usize, data, pos)?;
         for _ in 0..groups {
-            let n = get_u32(data, &mut pos)? as usize;
-            let mut group = Vec::with_capacity(n);
+            let n = count_fits(get_u32(data, &mut pos)? as usize, data, pos)?;
+            let mut group = Vec::new();
             for _ in 0..n {
                 let name = get_str(data, &mut pos)?;
                 let value = decode_value(data, &mut pos)?;
@@ -984,5 +971,56 @@ mod tests {
             "GameSave must not drop named save: blobs"
         );
         let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn truncated_caption_does_not_panic() {
+        let mut data = SAVE_MAGIC.to_vec();
+        data.extend_from_slice(&100u32.to_le_bytes());
+        data.extend_from_slice(b"short");
+        assert!(decode_game_save_slot(&data).is_err());
+    }
+
+    #[test]
+    fn huge_array_count_is_rejected() {
+        let mut data = vec![5];
+        data.extend_from_slice(&u32::MAX.to_le_bytes());
+        let mut pos = 0;
+        assert!(decode_value(&data, &mut pos).is_err());
+    }
+
+    #[test]
+    fn nested_arrays_stop_at_the_depth_limit() {
+        let mut data = Vec::new();
+        for _ in 0..(MAX_VALUE_DEPTH as usize + 2) {
+            data.push(5);
+            data.extend_from_slice(&1u32.to_le_bytes());
+        }
+        data.push(0);
+        let mut pos = 0;
+        assert!(decode_value(&data, &mut pos).is_err());
+    }
+
+    #[test]
+    fn damaged_snapshot_fails_the_slot() {
+        let snapshot = GameSnapshot {
+            globals: HashMap::new(),
+            global_scopes: HashMap::new(),
+            objects: vec![],
+            cabinets: HashMap::new(),
+            frames: vec![],
+            var_stack: vec![],
+        };
+        let slot = SaveSlot {
+            caption: "c".into(),
+            page: "p.lsb".into(),
+            label: 1,
+            globals: HashMap::new(),
+            snapshot: Some(snapshot),
+        };
+        let mut encoded = encode_game_save_slot(&slot);
+        encoded.truncate(encoded.len() - 4);
+        encoded.extend_from_slice(b"xxxx");
+        assert!(decode_game_save_slot(&encoded).is_err());
     }
 }
