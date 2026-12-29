@@ -201,6 +201,20 @@ cargo test -- --ignored
 | `LIVENYAN_TEST_GAME_DIR` | carpeta `data` de un juego LiveNovel (lee `ノベルシステム/画像/btn.gal`) |
 | `LIVENYAN_TEST_FONT` | ruta a `ume-tgo4.ttf` (Ume Gothic) |
 
+## Créditos
+
+Formatos VF/LSB/GAL y tablas de comandos: [pylivemaker](https://github.com/pmrowla/pylivemaker)
+(Peter Rowlands), GPL-3.0. El manual en `docs/livenovel/` es la copia de ese árbol.
+
+Pistas de comportamiento, reimplementadas aquí y contrastadas con el manual
+cuando hay cita. No son código copiado:
+
+- [livemaker_player](https://github.com/tabing010102/livemaker_player)
+- el port Android de livenyan
+- [retrom-project/livenyan](https://github.com/retrom-project/livenyan)
+
+El detalle de cada pista está en [`COMPATIBILITY.md`](./COMPATIBILITY.md).
+
 ## Licencia
 
 GPL-3.0-or-later (derivado de pylivemaker, GPL-3.0). Ver `LICENSE`.
