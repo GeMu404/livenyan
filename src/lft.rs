@@ -258,8 +258,11 @@ impl LivePixelFont {
 
         if (scale - 1.0).abs() < f32::EPSILON {
             let mut cov = Vec::with_capacity(src_w * src_h);
+            // El DIB va de abajo arriba. Pista: livemaker_player lft.md; **no confirmado**
+            // fuera de un raster de un solo juego.
             for y in 0..src_h {
-                cov.extend_from_slice(&src[y * stride..y * stride + src_w]);
+                let row = src_h - 1 - y;
+                cov.extend_from_slice(&src[row * stride..row * stride + src_w]);
             }
             return RasterGlyph {
                 advance,
@@ -279,6 +282,7 @@ impl LivePixelFont {
             if sy >= src_h {
                 continue;
             }
+            let sy = src_h - 1 - sy;
             for x in 0..dst_w {
                 let sx = ((x as f32) / scale).floor() as usize;
                 if sx >= src_w {
@@ -431,7 +435,15 @@ mod tests {
         assert_eq!(g.w, 4);
         assert_eq!(g.h, 4);
         assert_eq!(g.advance, 5.0);
-        assert_eq!(g.cov, cov);
+        let flipped = [
+            0u8, 255, 255, 0, 255, 0, 0, 255, 255, 0, 0, 255, 0, 255, 255, 0,
+        ]
+        .chunks(4)
+        .rev()
+        .flatten()
+        .copied()
+        .collect::<Vec<_>>();
+        assert_eq!(g.cov, flipped);
         let space = font.raster(' ', 8.0);
         assert_eq!(space.advance, 4.0);
         assert!(space.cov.is_empty());
