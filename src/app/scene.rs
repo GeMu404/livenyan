@@ -1149,22 +1149,48 @@ pub(super) fn draw_scene(
                     ((alpha as u16 * sprite.alpha as u16) / 255) as u8,
                     additive,
                 );
-                let width = iw as f32 * sprite.scale_x;
-                let height = ih as f32 * sprite.scale_y;
+                let (src, clip_x, clip_y, src_w, src_h) =
+                    if let Some((cl, ct, cw, ch)) = sprite.clip {
+                        let left = cl.max(0.0).min(iw as f32);
+                        let top = ct.max(0.0).min(ih as f32);
+                        let width = cw.min(iw as f32 - left).max(0.0);
+                        let height = ch.min(ih as f32 - top).max(0.0);
+                        (
+                            Some(FRect::new(left, top, width, height)),
+                            left,
+                            top,
+                            width,
+                            height,
+                        )
+                    } else {
+                        (None, 0.0, 0.0, iw as f32, ih as f32)
+                    };
+                let width = src_w * sprite.scale_x;
+                let height = src_h * sprite.scale_y;
                 if width > 0.0 && height > 0.0 {
-                    let (angle, center, flip_h, flip_v) = host_orient(o);
-                    // El centro del host está en el origen del cinema; el sprite
-                    // ya está desplazado, así que el pivote se resta de ese origen.
-                    let sprite_center = FPoint::new(center.x - sprite.x, center.y - sprite.y);
+                    let (host_angle, center, host_flip_h, host_flip_v) = host_orient(o);
+                    let dx = x as f32 + sprite.x + clip_x * sprite.scale_x;
+                    let dy = y as f32 + sprite.y + clip_y * sprite.scale_y;
+                    // Rotación del clip alrededor del pivot; el host suma su ángulo.
+                    // Grados del LCM: pista livemaker_player. **no confirmado**.
+                    let pivot = FPoint::new(
+                        sprite.pivot[0] * sprite.scale_x - clip_x * sprite.scale_x,
+                        sprite.pivot[1] * sprite.scale_y - clip_y * sprite.scale_y,
+                    );
+                    let sprite_center = if host_angle == 0.0 && !host_flip_h && !host_flip_v {
+                        pivot
+                    } else {
+                        FPoint::new(center.x - (dx - x as f32), center.y - (dy - y as f32))
+                    };
                     copy_oriented(
                         canvas,
                         texture,
-                        None,
-                        FRect::new(x as f32 + sprite.x, y as f32 + sprite.y, width, height),
-                        angle,
+                        src,
+                        FRect::new(dx, dy, width, height),
+                        host_angle + sprite.angle_deg as f64,
                         sprite_center,
-                        flip_h,
-                        flip_v,
+                        host_flip_h ^ sprite.flip_h,
+                        host_flip_v ^ sprite.flip_v,
                     );
                     rendered += 1;
                 }

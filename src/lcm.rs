@@ -31,6 +31,15 @@ pub struct Track {
     pub scale_curve: [u8; 2],
     pub opacity_start: i32,
     pub opacity_end: i32,
+    /// Rotación en grados. Pista livemaker_player `lcm.md` / `cinema.md`:
+    /// el cinema usa grados, no el 256 del host. **no confirmado** en el manual.
+    pub angle: [f64; 2],
+    pub angle_curve: u8,
+    /// Origen y tamaño del recorte de fuente. Ancho o alto ≤ 0: sin recorte
+    /// (pista `cinema.md`). El manual no describe el LCM.
+    pub clip_origin: [[i32; 2]; 2],
+    pub clip_size: [[i32; 2]; 2],
+    pub clip_curve: [u8; 2],
     /// Campo de tiempo del clip, leído del LCM y aún no usado por el reloj.
     pub period: u32,
     pub flags: [bool; 3],
@@ -77,6 +86,12 @@ pub struct Sprite {
     pub scale_x: f32,
     pub scale_y: f32,
     pub alpha: u8,
+    pub angle_deg: f32,
+    pub flip_h: bool,
+    pub flip_v: bool,
+    pub pivot: [f32; 2],
+    /// Recorte de fuente `(left, top, width, height)`, o `None` si no hay.
+    pub clip: Option<(f32, f32, f32, f32)>,
     /// Tiempo dentro de este clip, en ms. El GAL usa sus propias duraciones
     /// a partir de aquí, no el reloj del menú ni el del resto de la escena.
     pub shown_ms: f64,
@@ -90,6 +105,8 @@ struct ActiveTrack<'a> {
     alpha: u8,
     scale_x: f64,
     scale_y: f64,
+    angle: f64,
+    clip: Option<(f32, f32, f32, f32)>,
     shown_ms: f64,
 }
 
@@ -372,6 +389,11 @@ pub fn parse(bytes: &[u8]) -> Result<Movie, String> {
                 scale_curve: [0, 0],
                 opacity_start: 255,
                 opacity_end: 255,
+                angle: [0.0, 0.0],
+                angle_curve: 0,
+                clip_origin: [[0, 0], [0, 0]],
+                clip_size: [[0, 0], [0, 0]],
+                clip_curve: [0, 0],
                 period: period as u32,
                 flags,
                 name,
@@ -401,6 +423,11 @@ pub fn parse(bytes: &[u8]) -> Result<Movie, String> {
                 scale_curve: [0, 0],
                 opacity_start: 255,
                 opacity_end: 255,
+                angle: [0.0, 0.0],
+                angle_curve: 0,
+                clip_origin: [[0, 0], [0, 0]],
+                clip_size: [[0, 0], [0, 0]],
+                clip_curve: [0, 0],
                 period: period as u32,
                 flags,
                 name,
@@ -436,10 +463,10 @@ pub fn parse(bytes: &[u8]) -> Result<Movie, String> {
         let scale_x_curve = r.curve()?;
         let opacity_start = r.int()?;
         let opacity_end = r.int()?;
-        let _angle_curve = r.curve()?;
+        let angle_curve = r.curve()?;
         let clip_start = [r.point()?, r.point()?];
         let clip_end = [r.point()?, r.point()?];
-        let _clip_curve = [r.curve()?, r.curve()?];
+        let clip_curve = [r.curve()?, r.curve()?];
         let scale_y = [r.real()?, r.real()?];
         let scale_y_curve = r.curve()?;
         let extra = if version < 112 {
@@ -466,9 +493,8 @@ pub fn parse(bytes: &[u8]) -> Result<Movie, String> {
             }
         };
 
-        // Escala negativa no tiene sentido de dibujo actual. Ángulo/clip/extra: se
-        // aceptan en el parseo; rotación y clip de fuente aún no se aplican al render
-        // (pivot + scale sí). **inventado en livenyan** omitir ángulo/clip vs fallar todo el LCM.
+        // Escala negativa no tiene sentido de dibujo actual. El ángulo y el
+        // recorte se guardan para el render. Extra (blur) se lee y no se usa.
         if scale_x
             .iter()
             .chain(scale_y.iter())
@@ -483,7 +509,7 @@ pub fn parse(bytes: &[u8]) -> Result<Movie, String> {
                 "invalid LCM opacity in clip {index}: ({opacity_start}, {opacity_end})"
             ));
         }
-        let _ = (angle, clip_start, clip_end, extra);
+        let _ = extra;
         clips.push(Track {
             previous,
             start,
@@ -498,6 +524,11 @@ pub fn parse(bytes: &[u8]) -> Result<Movie, String> {
             scale_curve: [scale_x_curve, scale_y_curve],
             opacity_start,
             opacity_end,
+            angle,
+            angle_curve,
+            clip_origin: [clip_start[0], clip_end[0]],
+            clip_size: [clip_start[1], clip_end[1]],
+            clip_curve,
             period: period as u32,
             flags,
             name,
@@ -661,6 +692,11 @@ impl Movie {
                         scale_x: active.scale_x as f32,
                         scale_y: active.scale_y as f32,
                         alpha: active.alpha,
+                        angle_deg: active.angle as f32,
+                        flip_h: active.track.flags[0],
+                        flip_v: active.track.flags[1],
+                        pivot: [active.track.pivot[0] as f32, active.track.pivot[1] as f32],
+                        clip: active.clip,
                         shown_ms: active.shown_ms,
                     },
                 ))
@@ -778,6 +814,17 @@ impl Movie {
                     t,
                     clip.duration,
                 );
+                let angle_from = clip
+                    .previous
+                    .map_or(clip.angle[0], |prev| self.clips[prev].angle[1]);
+                let angle = interpolate_real(
+                    angle_from,
+                    clip.angle[1],
+                    clip.angle_curve,
+                    t,
+                    clip.duration,
+                );
+                let clip_rect = sample_clip(self, clip, t);
                 // Posición del track = dónde cae el pivot; el draw usa esquina superior-izquierda.
                 let x = (x as f64 - clip.pivot[0] as f64 * scale_x).round() as i32;
                 let y = (y as f64 - clip.pivot[1] as f64 * scale_y).round() as i32;
@@ -790,10 +837,56 @@ impl Movie {
                     alpha,
                     scale_x,
                     scale_y,
+                    angle,
+                    clip: clip_rect,
                     shown_ms,
                 })
             })
             .collect()
+    }
+}
+
+fn sample_clip(movie: &Movie, clip: &Track, t: u32) -> Option<(f32, f32, f32, f32)> {
+    let (origin_from, size_from) =
+        clip.previous
+            .map_or((clip.clip_origin[0], clip.clip_size[0]), |prev| {
+                (
+                    movie.clips[prev].clip_origin[1],
+                    movie.clips[prev].clip_size[1],
+                )
+            });
+    let left = interpolate(
+        origin_from[0],
+        clip.clip_origin[1][0],
+        clip.clip_curve[0],
+        t,
+        clip.duration,
+    );
+    let top = interpolate(
+        origin_from[1],
+        clip.clip_origin[1][1],
+        clip.clip_curve[1],
+        t,
+        clip.duration,
+    );
+    let width = interpolate(
+        size_from[0],
+        clip.clip_size[1][0],
+        clip.clip_curve[0],
+        t,
+        clip.duration,
+    );
+    let height = interpolate(
+        size_from[1],
+        clip.clip_size[1][1],
+        clip.clip_curve[1],
+        t,
+        clip.duration,
+    );
+    if width <= 0 || height <= 0 {
+        None
+    } else {
+        Some((left as f32, top as f32, width as f32, height as f32))
     }
 }
 
@@ -994,6 +1087,21 @@ mod tests {
         );
         assert_eq!((final_sprite.scale_x, final_sprite.scale_y), (1.0, 1.0));
         assert_eq!(final_sprite.media, "image.gal");
+        assert_eq!(final_sprite.angle_deg, 0.0);
+        assert_eq!(final_sprite.clip, None);
+    }
+
+    #[test]
+    fn samples_clip_angle_and_source_clip() {
+        let mut movie = parse(&simple_movie()).unwrap();
+        movie.clips[0].angle = [90.0, 90.0];
+        movie.clips[0].clip_origin = [[2, 3], [2, 3]];
+        movie.clips[0].clip_size = [[10, 12], [10, 12]];
+        movie.clips[0].flags = [true, false, false];
+        let sprite = &movie.sprites_at(0.0)[0];
+        assert_eq!(sprite.angle_deg, 90.0);
+        assert!(sprite.flip_h);
+        assert_eq!(sprite.clip, Some((2.0, 3.0, 10.0, 12.0)));
     }
 
     #[test]
@@ -1083,6 +1191,11 @@ mod tests {
             scale_curve: [0, 0],
             opacity_start: 255,
             opacity_end: 255,
+            angle: [0.0, 0.0],
+            angle_curve: 0,
+            clip_origin: [[0, 0], [0, 0]],
+            clip_size: [[0, 0], [0, 0]],
+            clip_curve: [0, 0],
             period: dur,
             flags: [false, false, false],
             name: String::new(),
@@ -1211,6 +1324,11 @@ mod tests {
                 scale_curve: [0, 0],
                 opacity_start: 255,
                 opacity_end: 255,
+                angle: [0.0, 0.0],
+                angle_curve: 0,
+                clip_origin: [[0, 0], [0, 0]],
+                clip_size: [[0, 0], [0, 0]],
+                clip_curve: [0, 0],
                 period: 0,
                 flags: [false, false, false],
                 name: String::new(),
