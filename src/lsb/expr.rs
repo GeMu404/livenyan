@@ -255,6 +255,56 @@ fn encode_time(hour: i64, min: i64, sec: i64) -> f64 {
     (hour * 3600 + min * 60 + sec) as f64 / 86_400.0
 }
 
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = mp + if mp < 10 { 3 } else { -9 };
+    (y + i64::from(m <= 2), m, d)
+}
+
+fn decode_date_parts(value: f64) -> (i64, i64, i64) {
+    let days = value.floor() as i64 + days_from_civil(1899, 12, 30);
+    civil_from_days(days)
+}
+
+fn decode_time_parts(value: f64) -> (i64, i64, i64) {
+    let frac = value.rem_euclid(1.0);
+    let secs = (frac * 86_400.0).round() as i64;
+    let secs = secs.rem_euclid(86_400);
+    (secs / 3600, (secs % 3600) / 60, secs % 60)
+}
+
+/// `calc.html`: domingo = 1 … sábado = 7. 1899-12-30 fue sábado.
+fn weekday_sunday1(value: f64) -> i64 {
+    (value.floor() as i64 + 6).rem_euclid(7) + 1
+}
+
+fn zen_to_han(text: &str) -> String {
+    text.chars()
+        .map(|ch| match ch {
+            '\u{3000}' => ' ',
+            '\u{ff01}'..='\u{ff5e}' => char::from_u32(ch as u32 - 0xff01 + 0x21).unwrap_or(ch),
+            _ => ch,
+        })
+        .collect()
+}
+
+fn var_type_code(value: &Value) -> i64 {
+    match value {
+        Value::Float(_) => 2,
+        Value::Bool(_) => 3,
+        Value::Str(_) => 4,
+        Value::Array(cells) => cells.first().map(var_type_code).unwrap_or(1),
+        Value::Int(_) | Value::Empty => 1,
+    }
+}
+
 fn days_from_civil(mut year: i64, month: i64, day: i64) -> i64 {
     year -= i64::from(month <= 2);
     let era = year.div_euclid(400);
@@ -696,8 +746,87 @@ fn call_func(f: u8, a: &[Value], raw: &[Param], env: &mut dyn Env) -> Value {
         }
         // calc.html:半角 → 全角. El ejemplo convierte dígitos y `!`.
         Func::HANTOZEN => Value::Str(han_to_zen(&s(0))),
+        // calc.html: 全角 → 半角. El ejemplo convierte dígitos y `！`.
+        Func::ZENTOHAN => Value::Str(zen_to_han(&s(0))),
         Func::ENCODEDATE => Value::Float(encode_date(n(0), n(1), n(2))),
         Func::ENCODETIME => Value::Float(encode_time(n(0), n(1), n(2))),
+        // calc.html DecodeDate(dt,y,m,d) / DecodeTime(tm,h,m,s): escribe las partes.
+        Func::DECODEDATE => {
+            let (year, month, day) = decode_date_parts(x(0));
+            if let Some(name) = var_name(raw, 1) {
+                env.set_var(name, Value::Int(year));
+            }
+            if let Some(name) = var_name(raw, 2) {
+                env.set_var(name, Value::Int(month));
+            }
+            if let Some(name) = var_name(raw, 3) {
+                env.set_var(name, Value::Int(day));
+            }
+            Value::Empty
+        }
+        Func::DECODETIME => {
+            let (hour, min, sec) = decode_time_parts(x(0));
+            if let Some(name) = var_name(raw, 1) {
+                env.set_var(name, Value::Int(hour));
+            }
+            if let Some(name) = var_name(raw, 2) {
+                env.set_var(name, Value::Int(min));
+            }
+            if let Some(name) = var_name(raw, 3) {
+                env.set_var(name, Value::Int(sec));
+            }
+            Value::Empty
+        }
+        Func::GETYEAR => Value::Int(decode_date_parts(x(0)).0),
+        Func::GETMONTH => Value::Int(decode_date_parts(x(0)).1),
+        Func::GETDAY => Value::Int(decode_date_parts(x(0)).2),
+        Func::GETHOUR => Value::Int(decode_time_parts(x(0)).0),
+        Func::GETMIN => Value::Int(decode_time_parts(x(0)).1),
+        Func::GETSEC => Value::Int(decode_time_parts(x(0)).2),
+        Func::GETWEEK => Value::Int(weekday_sunday1(x(0))),
+        Func::GETWEEKSTR => Value::Str(
+            match weekday_sunday1(x(0)) {
+                1 => "Sunday",
+                2 => "Monday",
+                3 => "Tuesday",
+                4 => "Wednesday",
+                5 => "Thursday",
+                6 => "Friday",
+                _ => "Saturday",
+            }
+            .into(),
+        ),
+        Func::GETWEEKJSTR => Value::Str(
+            match weekday_sunday1(x(0)) {
+                1 => "日",
+                2 => "月",
+                3 => "火",
+                4 => "水",
+                5 => "木",
+                6 => "金",
+                _ => "土",
+            }
+            .into(),
+        ),
+        // calc.html: el byte 1-based es `\`. El ejemplo usa CP932 (`画像` = 4 bytes).
+        Func::ISPATHDELIMITER => {
+            let bytes = to_cp932(&s(0));
+            let pos = n(1);
+            Value::Bool(
+                pos >= 1
+                    && bytes
+                        .get((pos - 1) as usize)
+                        .is_some_and(|byte| *byte == b'\\'),
+            )
+        }
+        // calc.html: PT_INT/FLOAT/BOOL/STR. Números = ParamType del LSB (1–4).
+        Func::GETVARTYPE => {
+            let value = match var_name(raw, 0) {
+                Some(name) => env.get_var(name),
+                None => g(0),
+            };
+            Value::Int(var_type_code(&value))
+        }
         // calc.html: SetArray fija el tamaño; SetArray(n,5,8,2) deja n[5,8,2].
         Func::SETARRAY => {
             let Some(name) = var_name(raw, 0) else {
@@ -1095,6 +1224,28 @@ mod tests {
     #[test]
     fn han_to_zen_matches_the_manual_example() {
         assert_eq!(han_to_zen("今日は2月15日だ!"), "今日は２月１５日だ！");
+    }
+
+    #[test]
+    fn zen_to_han_matches_the_manual_example() {
+        assert_eq!(zen_to_han("今日は２月１５日だ！"), "今日は2月15日だ!");
+    }
+
+    #[test]
+    fn decode_date_and_week_match_the_manual_origin() {
+        let date = encode_date(2002, 8, 10);
+        let time = encode_time(20, 10, 30);
+        assert_eq!(decode_date_parts(date + time), (2002, 8, 10));
+        assert_eq!(decode_time_parts(date + time), (20, 10, 30));
+        assert_eq!(weekday_sunday1(date), 7);
+        let monday = encode_date(2002, 8, 12);
+        assert_eq!(weekday_sunday1(monday), 2);
+    }
+
+    #[test]
+    fn is_path_delimiter_uses_cp932_bytes() {
+        let bytes = to_cp932("画像\\BG1.GAL");
+        assert_eq!(bytes.get(4), Some(&b'\\'));
     }
 
     #[test]

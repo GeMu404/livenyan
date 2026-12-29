@@ -376,6 +376,8 @@ pub struct Vm {
     /// Grupos de `PushVar`. Independiente de la pila de Call. El manual calla;
     /// pista livemaker_player `18791C`/`187A30` → **no confirmado**.
     var_stack: Vec<Vec<(String, Value)>>,
+    /// Variable enlazada a `@Temp` (`AssignTemp`, `calc.html`).
+    temp_var: Option<String>,
     /// Temporizadores activos: objeto -> vencimiento y comienzo de pausa (ms).
     timers: HashMap<String, TimerState>,
     anim_clock: f64,
@@ -780,6 +782,7 @@ impl Vm {
             history_formats: HashMap::new(),
             cabinets: HashMap::new(),
             var_stack: Vec::new(),
+            temp_var: None,
             timers: HashMap::new(),
             anim_clock: 0.0,
             last_text_target: None,
@@ -910,6 +913,10 @@ impl Vm {
     fn lookup(&self, name: &str) -> Option<&Value> {
         if name == "@SelStr" {
             Some(&self.selected_string)
+        } else if name == "@Temp" {
+            self.temp_var
+                .as_deref()
+                .and_then(|bound| self.lookup(bound))
         } else {
             self.frames
                 .iter()
@@ -926,6 +933,12 @@ impl Vm {
     fn assign(&mut self, name: &str, v: Value) {
         if name == "@SelStr" {
             self.selected_string = v;
+            return;
+        }
+        if name == "@Temp" {
+            if let Some(bound) = self.temp_var.clone() {
+                self.assign(&bound, v);
+            }
             return;
         }
         if name == "@ActiveCompo" {
@@ -2283,6 +2296,8 @@ impl Vm {
                     .map(|f| f.params.len() as i64)
                     .unwrap_or(0),
             ),
+            // calc.html: コールスタック数. Incluye el frame actual.
+            "@StackCount" => Value::Int(self.frames.len() as i64),
             "@Year" => {
                 let s = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)

@@ -1949,6 +1949,97 @@ fn fixture_vm() -> Vm {
 }
 
 #[test]
+fn assign_temp_aliases_the_bound_variable() {
+    let mut vm = fixture_vm();
+    vm.globals.insert("n".into(), Value::Int(0));
+    assert_eq!(
+        vm.call_engine(
+            Func::ASSIGNTEMP,
+            &[Value::Str("n".into())],
+            &[Param::Str("n".into())],
+        ),
+        Some(Value::Bool(true))
+    );
+    vm.assign("@Temp", Value::Int(1));
+    assert_eq!(vm.lookup("n"), Some(&Value::Int(1)));
+}
+
+#[test]
+fn create_and_delete_object_follow_the_manual() {
+    let mut vm = fixture_vm();
+    assert_eq!(
+        vm.call_engine(
+            Func::CREATEOBJECT,
+            &[Value::Int(2), Value::Str("box".into())],
+            &[Param::Int(2), Param::Str("box".into())],
+        ),
+        Some(Value::Bool(true))
+    );
+    assert_eq!(vm.scene.get("box").unwrap().kind, Kind::Box);
+    assert_eq!(
+        vm.call_engine(
+            Func::DELETEOBJECT,
+            &[Value::Str("box".into())],
+            &[Param::Str("box".into())],
+        ),
+        Some(Value::Bool(true))
+    );
+    assert!(vm.scene.get("box").is_none());
+}
+
+#[test]
+fn get_var_type_reports_param_type_codes() {
+    let mut vm = fixture_vm();
+    vm.globals.insert("label".into(), Value::Str("text".into()));
+    assert_eq!(vm.get_var("PT_STR"), Value::Int(4));
+    let parsed = LiveParser {
+        entries: vec![crate::lsb::OpeData {
+            op: crate::lsb::op::FUNC,
+            name: "kind".into(),
+            func: Some(Func::GETVARTYPE),
+            operands: vec![Param::Var("label".into())],
+        }],
+    };
+    assert_eq!(crate::lsb::expr::eval(&parsed, &mut vm), Value::Int(4));
+}
+
+#[test]
+fn list_save_caption_enumerates_written_slots() {
+    let mut vm = fixture_vm();
+    let temp = std::env::temp_dir().join("livenyan_list_save_caption");
+    let _ = std::fs::remove_dir_all(&temp);
+    std::fs::create_dir_all(&temp).unwrap();
+    vm.save_dir = temp.clone();
+    vm.step_game_save(&cmd(
+        CmdType::GameSave,
+        vec![
+            ("No", crate::lsb::Field::Expr(literal(Param::Int(2)))),
+            (
+                "Caption",
+                crate::lsb::Field::Expr(literal(Param::Str("slot".into()))),
+            ),
+        ],
+    ));
+    assert_eq!(
+        vm.call_engine(
+            Func::LISTSAVECAPTION,
+            &[Value::Empty, Value::Empty],
+            &[Param::Var("titles".into()), Param::Var("slots".into())],
+        ),
+        Some(Value::Int(1))
+    );
+    assert_eq!(
+        vm.globals.get("titles"),
+        Some(&Value::Array(vec![Value::Str("slot".into())]))
+    );
+    assert_eq!(
+        vm.globals.get("slots"),
+        Some(&Value::Array(vec![Value::Int(2)]))
+    );
+    let _ = std::fs::remove_dir_all(&temp);
+}
+
+#[test]
 fn right_click_idle_runs_after_the_mouse_handler_returns() {
     let mut vm = fixture_vm();
     let mut props = HashMap::new();

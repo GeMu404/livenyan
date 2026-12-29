@@ -208,6 +208,14 @@ Diseño estable: **no** son bugs ni “hasta que haya 1:1”.
 | COPYMEM | `ok` | Copia var2 en var1 si tipo y tamaño coinciden (`calc.html`) |
 | HANTOZEN | `ok` | Semiancho ASCII → ancho completo (`calc.html`) |
 | ENCODEDATE / ENCODETIME | `ok` / `no confirmado` | Fecha+hora sumables como el manual; origen TDateTime 1899-12-30 |
+| DECODEDATE / DECODETIME / GETYEAR…GETWEEKJSTR | `ok` | Partes de fecha/hora; domingo = 1; inglés completo y japonés de un carácter (`calc.html`) |
+| ZENTOHAN / ISPATHDELIMITER | `ok` | El ejemplo de ZenToHan; el delimitador es el byte CP932 1-based (`calc.html`) |
+| GETVARTYPE | `ok` | `PT_INT`…`PT_STR` = 1…4 (ParamType del LSB; `calc.html` nombra los tipos) |
+| ASSIGNTEMP | `ok` | `@Temp` lee y escribe la variable enlazada (`calc.html`) |
+| DELETESTACK | `ok` / `no confirmado` | Índice 0～ en orden de apilado; no quita el frame actual (pista livemaker_player) |
+| LISTSAVECAPTION | `ok` | Títulos y números de slots con caption; devuelve el recuento (`calc.html`) |
+| CREATEOBJECT / DELETEOBJECT | `ok` / `no confirmado` | Crea/borra el componente. `LT_BOX` = 2 por índice NativeKinds (pista livemaker_player) |
+| SELECT* / EXTRACTFILE / IME / ALERT | `noop` | Sin UI de host: FALSE + warn |
 | STRINGTOARRAY | `ok` | Parte por salto o separador; vacío → una celda (`calc.html`) |
 | SETARRAY / GETARRAYSIZE | `ok` | SetArray fija tamaños, también 2D. GetArraySize sin dim = celdas; dim 0 = último índice (`calc.html`) |
 | PUSHVAR / POPVAR | `ok` / `no confirmado` | Args → nombres; copia visible; falta el nombre, se omite; grupo vacío también se apila. Pop reconsulta el ámbito; pila vacía TRUE. Manual calla; pista livemaker_player `18791C`/`187A30` |

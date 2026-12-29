@@ -4,7 +4,7 @@ impl Env for Vm {
     fn get_var(&mut self, name: &str) -> Value {
         match self.lookup(name) {
             Some(v) => v.clone(),
-            None => match self.system_var(name) {
+            None => match self.system_var(name).or_else(|| named_const(name)) {
                 Some(v) => v,
                 None => {
                     // LiveMaker trata las variables sin declarar como 0/""; solo se registra en debug
@@ -290,6 +290,86 @@ impl Env for Vm {
                 }
                 Value::Bool(true)
             }
+            // calc.html: AssignTemp(nombre) enlaza @Temp a esa variable.
+            Func::ASSIGNTEMP => {
+                let name = s(0);
+                self.temp_var = (!name.is_empty() && name != "@Temp").then_some(name);
+                Value::Bool(true)
+            }
+            // calc.html: borra el stack indicado (0～, orden de apilado).
+            // No se quita el frame actual: pista livemaker_player → **no confirmado**.
+            Func::DELETESTACK => {
+                let Some(index) = a
+                    .first()
+                    .map(Value::as_int)
+                    .and_then(|i| usize::try_from(i).ok())
+                else {
+                    return Some(Value::Bool(false));
+                };
+                if self.frames.len() < 2 || index >= self.frames.len() - 1 {
+                    Value::Bool(false)
+                } else {
+                    self.frames.remove(index);
+                    Value::Bool(true)
+                }
+            }
+            // calc.html ListSaveCaption(SS, NO): títulos y números; devuelve el recuento.
+            Func::LISTSAVECAPTION => {
+                let (captions, numbers) = list_save_captions(&self.save_dir);
+                let n = captions.len() as i64;
+                if let Some(name) = push_var_name(raw.first(), a.first().unwrap_or(&Value::Empty)) {
+                    self.assign(&name, Value::Array(captions));
+                }
+                if let Some(name) = push_var_name(raw.get(1), a.get(1).unwrap_or(&Value::Empty)) {
+                    self.assign(&name, Value::Array(numbers));
+                }
+                Value::Int(n)
+            }
+            // calc.html CreateObject(tipo, nombre[, padre]). Padre omitido = 表.
+            Func::CREATEOBJECT => {
+                let name = s(1);
+                if name.is_empty() || self.scene.get(&name).is_some() {
+                    return Some(Value::Bool(false));
+                }
+                let Some(kind) = cmd_from_lt(a.first().map(Value::as_int).unwrap_or(-1)) else {
+                    return Some(Value::Bool(false));
+                };
+                let mut props = HashMap::new();
+                props.insert(Prop::NAME, Value::Str(name.clone()));
+                if let Some(parent) = a.get(2) {
+                    props.insert(Prop::PARENT, Value::Str(parent.as_str()));
+                }
+                self.scene
+                    .create(&name, crate::scene::Kind::from_cmd(kind as u8), props);
+                self.object_defined(&name);
+                Value::Bool(true)
+            }
+            Func::DELETEOBJECT => {
+                let name = s(0);
+                if self.scene.get(&name).is_none() {
+                    Value::Bool(false)
+                } else {
+                    self.scrap_component(&name);
+                    Value::Bool(true)
+                }
+            }
+            // Sin diálogo/IME de host: FALSE honesto, como SetWallPaper.
+            Func::SELECTOPENFILE
+            | Func::SELECTSAVEFILE
+            | Func::SELECTDIRECTORY
+            | Func::EXTRACTFILE
+            | Func::GETIMEOPENED
+            | Func::SETIMEOPENED
+            | Func::ALERT => {
+                self.warn_once(
+                    &format!("host:{}", crate::lsb::func_name(f)),
+                    &format!(
+                        "{}: host UI not supported (returns false)",
+                        crate::lsb::func_name(f)
+                    ),
+                );
+                Value::Bool(false)
+            }
             _ => return None,
         })
     }
@@ -410,6 +490,108 @@ fn copy_file(vm: &mut Vm, src: &str, dst: &str) -> bool {
         return false;
     };
     write_vfs_bytes(vm, dst, &data)
+}
+
+/// Constantes de `const.html` / LSB. `PT_*` = ParamType; `LT_*` por índice
+/// (pista livemaker_player NativeKinds) → **no confirmado**.
+fn named_const(name: &str) -> Option<Value> {
+    Some(Value::Int(match name {
+        "PT_INT" => 1,
+        "PT_FLOAT" => 2,
+        "PT_BOOL" => 3,
+        "PT_STR" => 4,
+        "LT_NONE" => 0,
+        "LT_AUDIO" => 1,
+        "LT_BOX" => 2,
+        "LT_BUTTON" => 3,
+        "LT_CINEMA" => 4,
+        "LT_EDIT" => 5,
+        "LT_FIRE" => 6,
+        "LT_HTTP" => 7,
+        "LT_IMAGES" => 8,
+        "LT_LABEL" => 9,
+        "LT_MAP" => 10,
+        "LT_MEMO" => 11,
+        "LT_MENU" => 12,
+        "LT_MES" => 13,
+        "LT_PARTICLE" => 14,
+        "LT_TIMER" => 15,
+        "LT_VIDEO" => 16,
+        "LT_SOUND" => 17,
+        "LT_MAPIMG" => 18,
+        "LT_WAVE" => 19,
+        "LT_TILE" => 20,
+        "LT_SLIDER" => 21,
+        "LT_SCROLLBAR" => 22,
+        "LT_GAUGE" => 23,
+        "LT_CGLABEL" => 24,
+        "LT_PREVMENU" => 25,
+        "LT_PROPMOTION" => 26,
+        "LT_CABINET" => 27,
+        _ => return None,
+    }))
+}
+
+fn cmd_from_lt(lt: i64) -> Option<CmdType> {
+    Some(match lt {
+        2 => CmdType::BoxNew,
+        3 => CmdType::Button,
+        4 => CmdType::Cinema,
+        5 => CmdType::EditNew,
+        6 => CmdType::FireNew,
+        8 => CmdType::ImgNew,
+        9 => CmdType::Caption,
+        11 => CmdType::MemoNew,
+        12 => CmdType::Menu,
+        13 => CmdType::MesNew,
+        14 => CmdType::ParticleNew,
+        15 => CmdType::Timer,
+        16 => CmdType::Movie,
+        17 => CmdType::Sound,
+        18 => CmdType::MapImgNew,
+        19 => CmdType::WaveNew,
+        20 => CmdType::TileNew,
+        21 => CmdType::SliderNew,
+        22 => CmdType::ScrollbarNew,
+        23 => CmdType::GaugeNew,
+        24 => CmdType::CGCaption,
+        25 => CmdType::PrevMenuNew,
+        26 => CmdType::PropMotion,
+        _ => return None,
+    })
+}
+
+fn list_save_captions(save_dir: &std::path::Path) -> (Vec<Value>, Vec<Value>) {
+    let path = crate::save::save_file_path(save_dir);
+    let Ok(entries) = crate::save::read_all_save_entries(&path) else {
+        return (Vec::new(), Vec::new());
+    };
+    let mut slots: Vec<(i64, String)> = entries
+        .into_iter()
+        .filter_map(|(name, data)| {
+            let slot = name
+                .strip_prefix("GAMESAVEDATA")
+                .or_else(|| name.strip_prefix("gamesavedata"))?
+                .parse()
+                .ok()?;
+            let caption = crate::save::decode_game_save_slot(&data).ok()?.caption;
+            if caption.is_empty() {
+                None
+            } else {
+                Some((slot, caption))
+            }
+        })
+        .collect();
+    slots.sort_by_key(|(slot, _)| *slot);
+    let captions = slots
+        .iter()
+        .map(|(_, caption)| Value::Str(caption.clone()))
+        .collect();
+    let numbers = slots
+        .into_iter()
+        .map(|(slot, _)| Value::Int(slot))
+        .collect();
+    (captions, numbers)
 }
 
 fn push_var_name(raw: Option<&Param>, evaluated: &Value) -> Option<String> {
