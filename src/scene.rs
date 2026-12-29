@@ -7,6 +7,16 @@ use std::ops::Range;
 
 /// Nombre de la capa raíz (pantalla) en LiveMaker: el carácter 0x01.
 pub const ROOT: &str = "\u{1}";
+/// Padre que coloca el componente en la pantalla de atrás (`graphic.html`).
+pub const BACKSURFACE: &str = "BACKSURFACE";
+
+pub fn is_backsurface_parent(parent: &str) -> bool {
+    parent.eq_ignore_ascii_case(BACKSURFACE)
+}
+
+pub fn is_surface_parent(parent: &str) -> bool {
+    parent.is_empty() || parent == ROOT || is_backsurface_parent(parent)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -448,6 +458,8 @@ impl Scene {
         object.anim = anim;
         object.placeholder = placeholder;
         object.ended_unnotified = ended_unnotified;
+        // `graphic.html`: padre vacío = 表; `BACKSURFACE` = 裏, invisible hasta el Flip.
+        object.archived = is_backsurface_parent(&object.str(Prop::PARENT));
         self.slots.insert(name.to_string(), Slot::Live(object));
     }
 
@@ -557,6 +569,10 @@ impl Scene {
             .collect()
     }
 
+    pub fn archived(&self, name: &str) -> bool {
+        self.live_ref(name).is_some_and(|object| object.archived)
+    }
+
     pub fn on_back(&self, name: &str) -> bool {
         let mut current = name.to_string();
         for _ in 0..64 {
@@ -567,7 +583,7 @@ impl Scene {
                 return true;
             }
             let parent = object.str(Prop::PARENT);
-            if parent.is_empty() {
+            if is_surface_parent(&parent) {
                 return false;
             }
             current = parent;
@@ -741,7 +757,7 @@ impl Scene {
                 .get(&Prop::PARENT)
                 .map(|v| v.as_str())
                 .unwrap_or_default();
-            if !p.is_empty() && self.contains(&p) && p != o.name {
+            if !is_surface_parent(&p) && self.contains(&p) && p != o.name {
                 kids.entry(self.live_ref(&p).unwrap().name.as_str())
                     .or_default()
                     .push(*o);

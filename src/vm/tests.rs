@@ -277,47 +277,59 @@ fn click_uses_the_image_file_when_width_and_height_are_unset() {
 }
 
 #[test]
-fn empty_stay_parks_the_old_plate_and_keeps_this_frame() {
+fn backsurface_stays_hidden_until_flip() {
     let mut vm = fixture_vm();
-    vm.scene.set_cohort(1);
+    let mut props = HashMap::new();
+    props.insert(Prop::PARENT, Value::Str(BACKSURFACE.into()));
+    vm.scene.create("gallery", Kind::Image, props);
+    assert!(vm.scene.get("gallery").is_some());
+    assert!(!vm.scene.names().iter().any(|name| name == "gallery"));
+    assert!(vm.scene.on_back("gallery"));
+}
+
+#[test]
+fn empty_stay_swaps_front_and_back_and_keeps_the_message() {
+    let mut vm = fixture_vm();
     vm.scene.create("title", Kind::Image, HashMap::new());
     vm.scene.create("box", Kind::Message, HashMap::new());
-    vm.scene.set_cohort(2);
-    vm.scene.create("gallery", Kind::Image, HashMap::new());
-    vm.scene.set_cohort(2);
+    let mut gallery = HashMap::new();
+    gallery.insert(Prop::PARENT, Value::Str(BACKSURFACE.into()));
+    vm.scene.create("gallery", Kind::Image, gallery);
     vm.step_flip(&flip_command(1, 0, true, 0, &[]));
-    assert!(vm.scene.get("title").is_some());
-    assert!(!vm.scene.names().iter().any(|name| name == "title"));
+    assert!(vm.scene.get("title").is_none());
     assert!(vm.scene.names().iter().any(|name| name == "gallery"));
     assert!(vm.scene.names().iter().any(|name| name == "box"));
 
-    vm.scene.set_cohort(3);
-    vm.scene.create("thumb", Kind::Image, HashMap::new());
-    vm.scene.set_cohort(4);
-    vm.step_flip(&flip_command(1, 0, true, 0, &[]));
+    let mut title = HashMap::new();
+    title.insert(Prop::PARENT, Value::Str(BACKSURFACE.into()));
+    vm.scene.create("title", Kind::Image, title);
+    vm.step_flip(&flip_command(1, 0, false, 0, &[]));
     assert!(vm.scene.names().iter().any(|name| name == "title"));
-    assert!(vm.scene.get("gallery").is_none());
-    assert!(vm.scene.get("thumb").is_none());
-    assert!(vm.scene.get("box").is_some());
+    assert!(vm.scene.get("gallery").is_some());
+    assert!(!vm.scene.names().iter().any(|name| name == "gallery"));
+    assert!(vm.scene.names().iter().any(|name| name == "box"));
+}
 
-    vm.scene.set_cohort(5);
-    vm.scene.create("gallery", Kind::Image, HashMap::new());
-    vm.scene.set_cohort(5);
-    vm.step_flip(&flip_command(1, 0, true, 0, &[]));
-    assert!(vm.scene.get("thumb").is_none());
-    assert!(vm.scene.names().iter().any(|name| name == "gallery"));
-    assert!(!vm.scene.names().iter().any(|name| name == "title"));
+#[test]
+fn empty_out_overlays_the_back_surface() {
+    let mut vm = fixture_vm();
+    vm.scene.create("title", Kind::Image, HashMap::new());
+    let mut actor = HashMap::new();
+    actor.insert(Prop::PARENT, Value::Str(BACKSURFACE.into()));
+    vm.scene.create("actor", Kind::Image, actor);
+    vm.step_flip(&flip_command(0, 0, false, 0, &[]));
+    assert!(vm.scene.names().iter().any(|name| name == "title"));
+    assert!(vm.scene.names().iter().any(|name| name == "actor"));
 }
 
 #[test]
 fn enter_fade_lasts_the_whole_flip_time() {
     let mut vm = fixture_vm();
     vm.now = 1000.0;
-    vm.scene.set_cohort(1);
     vm.scene.create("title", Kind::Image, HashMap::new());
-    vm.scene.set_cohort(2);
-    vm.scene.create("gallery", Kind::Image, HashMap::new());
-    vm.scene.set_cohort(2);
+    let mut gallery = HashMap::new();
+    gallery.insert(Prop::PARENT, Value::Str(BACKSURFACE.into()));
+    vm.scene.create("gallery", Kind::Image, gallery);
     vm.step_flip(&flip_command(1, 500, true, 1, &[]));
     let fade = vm.wipe_fade.as_ref().unwrap();
     assert_eq!(fade.dur_ms, 500.0);

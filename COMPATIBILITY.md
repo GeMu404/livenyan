@@ -82,7 +82,7 @@ Ids: `src/lsb/names.rs`. Parse: `src/lsb/mod.rs`.
 | 8–10 | BoxNew / ImgNew / MesNew | `ok` | Crear componentes | `step_obj_new`. Imagen y tile: `PR_BRIGHTNESS` 0 igual, 255 blanco, -255 negro | `graphic.html` 明るさ |
 | 11 | Timer | `ok` | Temporizador | Timers + eventos | |
 | 12 | Movie | `ok` / `partial` | Vídeo | ffmpeg; decode **nativo** (I1) | Manual size; **interpretación** latencia |
-| 13 | Flip | `partial` | Placa + wipe | Con targets: fundido y `Delete` solo de esos nombres. FL_OUT sin Delete → `back`; **experimento** (H3) MESOFF/FACE→再生中: `SetProp VISIBLE=1` desarchiva el objeto y su descendencia (sin Flip de entrada). Targets vacío: **interpretación** placa (I12), una pasada, sin framebuffer extra. NONE/FADE; WHITE/BLACK/FLASH overlay (I7); resto fade (I6) | `graphic.html` / novel MESOFF |
+| 13 | Flip | `partial` | 表/裏 + wipe | `FL_OUT`/`FL_STAY` según `graphic.html`. Padre `BACKSURFACE` nace en 裏. Targets vacío: `FL_STAY` intercambia superficies; `FL_OUT` superpone 裏. `Delete` borra 裏. Mensajes y sus padres no cambian de superficie si targets vacío (**I12**). FL_OUT sin Delete → `back`; **experimento** (H3) MESOFF/FACE→再生中: `SetProp VISIBLE=1` desarchiva. NONE/FADE; WHITE/BLACK/FLASH overlay (I7); resto fade (I6) | `graphic.html` / novel MESOFF. Pista de superficies: port Android livenyan y retrom; cerrado con el manual |
 | 14 | Calc | `ok` | Evaluar expresión | | |
 | 15–16 | VarNew / VarDel | `ok` | Vars + Scope | Scope 0\|3 → globals; 1\|2 locals | Reset conserva scope 3 |
 | 17–18 | GetProp / SetProp | `ok` | Props objeto | Missing SetProp = no-op LM | |
@@ -164,7 +164,7 @@ Diseño estable: **no** son bugs ni “hasta que haya 1:1”.
 | I9 | QUAKE tipo Q | ? | Hash ruido acotado | Suficiente para “temblor” |
 | I10 | GETDISPLAYMODE | Modos Win32 | Siempre `0` (ventana lógica) | Sin exclusive FS LM |
 | I11 | Clic / hover | Rectángulo WIDTH×HEIGHT | Si la prop es ≤ 0, el tamaño del archivo (imagen, botón, tile) y luego zoom | El novel system no guarda esas props; si no, la miniatura se ve y no recibe el clic |
-| I12 | Flip sin targets | Dos pantallas y borrar la de atrás | Archivar lo ya presente y dejar lo creado en este frame. Sin objetos nuevos, vuelve la placa y `Delete` tira lo visible. La primera placa se conserva. Mensajes y sus padres no se archivan. El fundido es de las dos superficies durante el `Time` del comando; no escribe `ALPHA` | Un segundo framebuffer apaga el cuadro de mensaje y la pantalla recién armada |
+| I12 | Flip sin targets | `graphic.html`: `FL_STAY` vacío intercambia 表/裏; `FL_OUT` vacío superpone 裏; `Delete` borra 裏 | Superficies reales (`BACKSURFACE` = 裏). Mensajes y sus padres no cambian de superficie. El fundido dura `Time` y no escribe `ALPHA` | El intercambio crudo apaga el cuadro del novel system |
 | I13 | Present al cambiar de escena | El cuadro anterior se queda hasta que decodifica cada imagen nueva (mapa, countdown, overlays) | Se presenta cuando está lista la banda de la imagen de fondo: prioridad mínima + 32. Menús y overlays entran en los frames siguientes | Un clic del mapa de escenas dispara la carga del clip y de toda la UI; esperar a todo deja la escena vieja en pantalla |
 | I14 | Texto de contorno al agrandar | Raster a `FONTHEIGHT` y estirar el framebuffer | El target de escena es el letterbox en píxeles. El texto de contorno se rasteriza a ese tamaño y se copia en coords lógicas (el estirado queda 1:1). `.lft` no se agranda. `scale_filter=native` se queda a 1×. SaveScreen baja el target a lógico con nearest | `text.html` (`フォントの高さ`). Ume/TTF se ve suave en ventana grande; Native deja un solo escalado externo |
 
@@ -203,6 +203,7 @@ Diseño estable: **no** son bugs ni “hasta que haya 1:1”.
 | COPY (bytes) | `ok` | Índices CP932; JCopy = caracteres (**fuente primaria** calc.html) |
 | ADDDELIMITER | `ok` | Si la cadena no está vacía, añade el separador al final (**fuente primaria** calc.html) |
 | INDEXOFMENU | `ok` | Índice del texto en el menú, o -1 (**fuente primaria** calc.html) |
+| INPRIMARY | `ok` | TRUE si el componente está en 表 (`calc.html`) |
 | GETDISPLAYMODE | `ok` | Siempre 0 (**I10**) |
 | DB* | `ok` / `partial` | Subset en `src/db.rs` |
 | Resto unimpl | `unimpl` | `unimpl:func …` en `--trace` |

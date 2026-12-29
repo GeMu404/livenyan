@@ -8,7 +8,7 @@ use crate::lft::PixelFontCatalog;
 use crate::lsb::expr::{Env, Value, eval};
 use crate::lsb::names::Func;
 use crate::lsb::{CmdType, Command, LiveParser, Lsb, Param, Prop};
-pub use crate::scene::ROOT;
+pub use crate::scene::{BACKSURFACE, ROOT};
 use crate::scene::{Kind, Pending, Playback, Scene, TextItem, prop_of};
 use crate::text::TextRenderer;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -299,20 +299,16 @@ pub struct Options {
 }
 
 pub(crate) struct FlipPlan {
-    /// Se dejan de dibujar, pero el script sigue viéndolos.
+    /// Pasan a la pantalla de atrás; el script sigue viéndolos.
     park: Vec<String>,
-    /// Vuelven a la pasada de dibujo.
+    /// Vuelven a la pantalla de delante.
     restore: Vec<String>,
-    /// Se borran al terminar la espera.
+    /// Se borran al terminar la espera (`裏画面削除`).
     scrap: Vec<String>,
     fade: Vec<String>,
     /// Entra desde negro en la segunda mitad del tiempo.
     fade_in: Vec<String>,
     fade_out: bool,
-    /// La primera placa archivada es la base (el título) y se conserva.
-    remember_base: bool,
-    /// Frame de esa primera placa. Lo creado después se tira con `Delete`.
-    base_born: Option<u64>,
 }
 
 pub struct Vm {
@@ -405,12 +401,6 @@ pub struct Vm {
     flip_plan: Option<FlipPlan>,
     /// Fundido de Flip: dos superficies, sin tocar ALPHA.
     wipe_fade: Option<wipe::WipeFade>,
-    /// Placas archivadas (no hay un segundo framebuffer: una sola pasada).
-    plates: Vec<std::collections::HashSet<String>>,
-    /// Nombres de la primera placa. Al cubrir de nuevo no se archivan las sobras.
-    base_plate: Option<std::collections::HashSet<String>>,
-    /// Cohort de esa placa. Un `Delete` posterior borra lo nacido desde ahí.
-    base_born: Option<u64>,
     frame_id: u64,
     /// `<TEXTSPD>` / `TXSP*`: ms/carácter y si es ABSOLUTE (script.html).
     /// Relativo: **interpretación** baseline [`TEXT_SPEED_BASELINE_CPS`].
@@ -804,9 +794,6 @@ impl Vm {
             visited: Default::default(),
             flip_plan: None,
             wipe_fade: None,
-            plates: Vec::new(),
-            base_plate: None,
-            base_born: None,
             frame_id: 0,
             text_char_ms: HashMap::new(),
             quake: None,

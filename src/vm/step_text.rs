@@ -105,15 +105,14 @@ impl Vm {
 
     /// Flip. Una sola pasada de dibujo: no hay framebuffer de atrás.
     ///
-    /// Con targets, fundido (y `Delete`) solo de esos nombres. El manual habla
-    /// de capas (`graphic.html`); eso, aplicado a todo el árbol, apaga el cuadro
-    /// de mensaje y la pantalla recién creada.
+    /// **fuente primaria** `graphic.html`: `FL_OUT` manda los targets a 裏 y deja
+    /// el resto en 表; `FL_STAY` deja los targets en 表 y manda el resto a 裏.
+    /// Targets vacíos: `FL_STAY` intercambia 表/裏; `FL_OUT` superpone 裏 sobre 表.
+    /// `Delete` borra lo que queda en 裏. El padre sigue al hijo.
     ///
-    /// **interpretación livenyan** con targets vacíos y `FL_STAY`: lo creado en
-    /// este frame se queda; lo anterior se archiva y deja de dibujarse. Si no
-    /// se creó nada y hay una placa archivada, esa vuelve y `Delete` tira lo
-    /// que estaba a la vista. La primera placa (el título) se conserva. Los
-    /// cuadros de mensaje y sus padres no entran en la placa.
+    /// Los cuadros de mensaje y sus padres no cambian de superficie en un Flip
+    /// sin targets (**interpretación I12**): si no, el novel system pierde el
+    /// cuadro al cambiar de CG.
     ///
     /// Wipe (`WP_*`): **fuente primaria** `graphic.html`.
     /// - `0` NONE, `1` FADE; `12`–`14` WHITE/BLACK/FLASH → overlay (I7).
@@ -142,26 +141,7 @@ impl Vm {
             })
             .collect();
         let stay = (act == 1) != reverse;
-        let plan = if targets.is_empty() {
-            self.plan_empty_flip(stay, del)
-        } else {
-            let fade: Vec<String> = self
-                .scene
-                .names()
-                .into_iter()
-                .filter(|name| flip_specified(&self.scene, name, &targets))
-                .collect();
-            super::FlipPlan {
-                park: Vec::new(),
-                restore: Vec::new(),
-                scrap: if del { targets.clone() } else { Vec::new() },
-                fade,
-                fade_in: Vec::new(),
-                fade_out: (act == 0) != reverse,
-                remember_base: false,
-                base_born: None,
-            }
-        };
+        let plan = self.plan_flip(stay, del, &targets);
         let label = super::wipe::wipe_label(wipe);
         if wipe != 0 {
             match wipe {
@@ -216,156 +196,83 @@ impl Vm {
         )
     }
 
-    fn plan_empty_flip(&mut self, stay: bool, delete: bool) -> super::FlipPlan {
-        if !stay {
-            let restore: Vec<String> = self.plates.pop().unwrap_or_default().into_iter().collect();
+    fn plan_flip(&self, stay: bool, delete: bool, targets: &[String]) -> super::FlipPlan {
+        let keep = if targets.is_empty() {
+            message_lineage(&self.scene)
+        } else {
+            std::collections::HashSet::new()
+        };
+        let front = self.surface_roots(false, &keep);
+        let back = self.surface_roots(true, &keep);
+        if targets.is_empty() {
+            if stay {
+                let scrap = if delete { front.clone() } else { Vec::new() };
+                let park = if delete { Vec::new() } else { front.clone() };
+                return super::FlipPlan {
+                    fade: front,
+                    fade_in: back.clone(),
+                    fade_out: true,
+                    park,
+                    restore: back,
+                    scrap,
+                };
+            }
             return super::FlipPlan {
-                fade: restore.clone(),
+                fade: back.clone(),
                 fade_in: Vec::new(),
                 fade_out: false,
-                restore,
                 park: Vec::new(),
+                restore: back,
                 scrap: Vec::new(),
-                remember_base: false,
-                base_born: None,
             };
         }
-        let shown = self.plate_names();
-        let frame = self.scene.cohort();
-        let fresh: Vec<String> = shown
-            .iter()
-            .filter(|name| self.scene.born(name) == frame)
-            .cloned()
-            .collect();
-        let stale: Vec<String> = shown
-            .iter()
-            .filter(|name| self.scene.born(name) != frame)
-            .cloned()
-            .collect();
-        // Delete tira lo creado desde la primera placa (miniaturas incluidas,
-        // aunque hayan quedado archivadas). La placa base vuelve si no hay
-        // pantalla nueva en este frame.
-        if delete && let Some(origin) = self.base_born {
-            let mut scrap = Vec::new();
-            let mut restore = Vec::new();
-            for name in self.visual_names() {
-                let born = self.scene.born(&name);
-                if born >= origin && born != frame {
-                    scrap.push(name);
-                } else if fresh.is_empty() && born < origin {
-                    restore.push(name);
-                }
-            }
-            let park = if fresh.is_empty() {
-                Vec::new()
-            } else {
-                stale
-                    .into_iter()
-                    .filter(|name| self.scene.born(name) < origin)
-                    .collect()
-            };
-            let mut fade = scrap.clone();
-            fade.extend(park.iter().cloned());
-            let fade_in = if fresh.is_empty() {
-                restore.clone()
-            } else {
-                fresh.clone()
-            };
-            return super::FlipPlan {
-                fade,
-                fade_in,
-                fade_out: true,
-                restore,
-                park,
-                scrap,
-                remember_base: false,
-                base_born: None,
-            };
-        }
-        if fresh.is_empty() && !self.plates.is_empty() {
-            let restore: Vec<String> = self.plates.pop().unwrap().into_iter().collect();
-            let fade = if delete { shown.clone() } else { Vec::new() };
-            return super::FlipPlan {
-                fade_in: restore.clone(),
-                fade,
-                fade_out: true,
-                restore,
-                park: Vec::new(),
-                scrap: if delete { shown } else { Vec::new() },
-                remember_base: false,
-                base_born: None,
-            };
-        }
-        let (park, drop) = match &self.base_plate {
-            Some(base) => {
-                let mut park = Vec::new();
-                let mut drop = Vec::new();
-                for name in stale {
-                    if base.contains(&name) {
-                        park.push(name);
-                    } else {
-                        drop.push(name);
-                    }
-                }
-                (park, drop)
-            }
-            None => (stale, Vec::new()),
+        let moving: Vec<String> = if stay {
+            front
+                .into_iter()
+                .filter(|name| !flip_specified(&self.scene, name, targets))
+                .collect()
+        } else {
+            self.scene
+                .live()
+                .filter(|object| !self.scene.on_back(&object.name))
+                .filter(|object| flip_specified(&self.scene, &object.name, targets))
+                .filter(|object| {
+                    let parent = object.str(Prop::PARENT);
+                    crate::scene::is_surface_parent(&parent)
+                        || !flip_specified(&self.scene, &parent, targets)
+                })
+                .map(|object| object.name.clone())
+                .collect()
         };
-        let mut fade = park.clone();
-        if delete {
-            fade.extend(drop.iter().cloned());
-        }
-        let remember_base = self.base_plate.is_none() && !park.is_empty();
+        let scrap = if delete { moving.clone() } else { Vec::new() };
+        let park = if delete { Vec::new() } else { moving.clone() };
         super::FlipPlan {
-            remember_base,
-            base_born: remember_base.then_some(frame),
+            fade: moving,
+            fade_in: Vec::new(),
+            fade_out: true,
             park,
             restore: Vec::new(),
-            scrap: if delete { drop } else { Vec::new() },
-            fade_in: fresh,
-            fade,
-            fade_out: true,
+            scrap,
         }
     }
 
-    fn visual_names(&self) -> Vec<String> {
-        let keep = message_lineage(&self.scene);
+    fn surface_roots(&self, back: bool, keep: &std::collections::HashSet<String>) -> Vec<String> {
         self.scene
             .live()
+            .filter(|object| !matches!(object.kind, crate::scene::Kind::Other(_)))
+            .filter(|object| crate::scene::is_surface_parent(&object.str(Prop::PARENT)))
+            .filter(|object| self.scene.on_back(&object.name) == back)
+            .filter(|object| !keep.contains(&object.name))
             .map(|object| object.name.clone())
-            .filter(|name| !keep.contains(name))
-            .collect()
-    }
-
-    fn plate_names(&self) -> Vec<String> {
-        let keep = message_lineage(&self.scene);
-        self.scene
-            .names()
-            .into_iter()
-            .filter(|name| !keep.contains(name))
             .collect()
     }
 
     fn apply_flip_plan(&mut self, plan: super::FlipPlan) {
-        if plan.remember_base {
-            self.base_plate = Some(plan.park.iter().cloned().collect());
-            self.base_born = plan.base_born;
-        }
-        if !plan.park.is_empty() {
-            self.plates.push(plan.park.iter().cloned().collect());
-            for name in &plan.park {
-                self.scene.mark_back(name);
-            }
+        for name in &plan.park {
+            self.scene.mark_back(name);
         }
         for name in &plan.restore {
             self.scene.unmark_back(name);
-        }
-        // FL_OUT sin Delete: el objetivo queda en la superficie de atrás, no con ALPHA 0.
-        if plan.fade_out && plan.scrap.is_empty() && plan.park.is_empty() && plan.fade_in.is_empty()
-        {
-            for name in &plan.fade {
-                self.scene.mark_back(name);
-            }
         }
         for name in &plan.scrap {
             self.scrap_component(name);

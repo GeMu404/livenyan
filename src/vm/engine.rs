@@ -168,8 +168,10 @@ impl Env for Vm {
             Func::GETCHECK => {
                 Value::Bool(self.menu_item_flag(&self.checked, &s(0), a.get(1), false))
             }
-            // InPrimary: no documentada; se asume "ventana principal activa" -> verdadero.
-            Func::INPRIMARY => Value::Bool(true),
+            // calc.html: TRUE si el componente está en la pantalla de delante.
+            Func::INPRIMARY => {
+                Value::Bool(self.scene.get(&s(0)).is_some() && !self.scene.on_back(&s(0)))
+            }
             Func::GETHISTORYMAXCOUNT => Value::Int(self.history_max),
             Func::SETHISTORYMAXCOUNT => {
                 self.history_max = a.first().map(|v| v.as_int()).unwrap_or(0).max(0);
