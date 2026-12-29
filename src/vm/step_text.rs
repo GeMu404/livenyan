@@ -116,8 +116,8 @@ impl Vm {
     ///
     /// Wipe (`WP_*`): **fuente primaria** `graphic.html`.
     /// - `0` NONE, `1` FADE; `12`–`14` WHITE/BLACK/FLASH → overlay (I7).
-    /// - `2`–`10` BLIND/CURTAIN/SCROLL/GRID → recorte (**interpretación I6**).
-    /// - Resto → fundido de superficies (**interpretación I6**).
+    /// - Recortes de I6, incluida la máscara.
+    /// - Mosaico y wipes de píxel → fundido (**interpretación I6**).
     pub(crate) fn step_flip(&mut self, c: &Command) -> String {
         let wipe = self.eval(c.expr("Wipe")).as_int();
         let t = self.eval(c.expr("Time")).as_f64().max(0.0);
@@ -125,7 +125,15 @@ impl Vm {
         let act = self.eval(c.expr("Act")).as_int();
         let del = self.eval_bool(c.expr("Delete"), false);
         let params: Vec<Value> = c.exprs("Param").iter().map(|e| eval(e, self)).collect();
-        let _source = self.eval(c.expr("Source")).as_str();
+        let source = self.eval(c.expr("Source")).as_str();
+        if super::wipe::mask_wipe(wipe)
+            && let Some(resolved) = self
+                .assets
+                .data()
+                .resolve(&source, crate::assets::IMAGE_EXTS)
+        {
+            self.assets.request(&resolved);
+        }
         let _stop_event = self.eval_bool(c.expr("StopEvent"), false);
         let _difference_only = self.eval_bool(c.expr("DifferenceOnly"), false);
         let targets: Vec<String> = c
@@ -179,6 +187,7 @@ impl Vm {
                 param1: params.first().map(Value::as_int).unwrap_or(0),
                 param2: params.get(1).map(Value::as_int).unwrap_or(0),
                 reverse,
+                source,
                 out: out.into_iter().collect(),
                 inn: inn.into_iter().collect(),
             });

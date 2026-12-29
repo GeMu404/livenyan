@@ -8,9 +8,10 @@
 //! Política livenyan (`COMPATIBILITY.md` I6/I7):
 //! - `WP_NONE`: corte.
 //! - `WP_FADE`: las dos superficies, sin tocar `ALPHA`.
-//! - `WP_BLIND*` / `CURTAIN*` / `SCROLL*` / `GRID*`: recorte geométrico
+//! - `WP_BLIND*` / `CURTAIN*` / `SCROLL*` / `GRID*` y los recortes de
+//!   dither, sudare, spot, máscara, crack, abanico y bloques: recorte
 //!   (**interpretación livenyan**, I6). Param1/Param2 según `graphic.html`.
-//! - El resto (máscara, mosaico, etc.) sigue en el fundido de I6.
+//! - Mosaico, giro, ripple, blur, twist, zoom y rubber siguen en el fundido.
 //! - `WP_WHITE` / `WP_BLACK` / `WP_FLASH`: overlay de color
 //!   (**interpretación**: manual describe 表→色→裏 / 白→裏).
 
@@ -90,6 +91,8 @@ pub struct WipeFade {
     pub param1: i64,
     pub param2: i64,
     pub reverse: bool,
+    /// Máscara de `WP_MASK*` (`graphic.html` ソース).
+    pub source: String,
     /// Solo en la superficie vieja.
     pub out: HashSet<String>,
     /// Solo en la superficie nueva.
@@ -98,7 +101,11 @@ pub struct WipeFade {
 
 /// Wipes con forma descrita en `graphic.html` y recorte de pantalla.
 pub fn geometric_wipe(wipe: i64) -> bool {
-    matches!(wipe, 2..=10)
+    matches!(wipe, 2..=11 | 16..=21 | 29 | 34..=38)
+}
+
+pub fn mask_wipe(wipe: i64) -> bool {
+    matches!(wipe, 19..=21)
 }
 
 /// Rectángulos ya revelados de la superficie nueva.
@@ -146,8 +153,142 @@ pub fn revealed_rects(
             reverse,
         ),
         8..=10 => grid_rects(wipe, p, elapsed_ms, w, h, param1, param2),
+        11 => cell_rects(w, h, 8, p, false),
+        16 => strip_rects(true, false, p, elapsed_ms, w, h, 8, 0, reverse),
+        17 => strip_rects(false, false, p, elapsed_ms, w, h, 8, 0, reverse),
+        18 | 36 => circle_rects(w, h, p),
+        29 => crack_rects(w, h, p, param1),
+        34 | 35 => fan_rects(w, h, p, wipe == 35),
+        37 | 38 => cell_rects(w, h, param1, p, wipe == 38),
         _ => vec![(0, 0, width.max(1), height.max(1))],
     }
+}
+
+fn cell_rects(w: i32, h: i32, size: i64, p: f64, random: bool) -> Vec<(i32, i32, u32, u32)> {
+    let size = if size > 0 { size as i32 } else { 32 };
+    let cols = (w + size - 1) / size;
+    let rows = (h + size - 1) / size;
+    let total = (cols * rows).max(1) as f64;
+    let mut out = Vec::new();
+    for row in 0..rows {
+        for col in 0..cols {
+            let order = if random {
+                let n = (col as u32).wrapping_mul(1664525) ^ (row as u32).wrapping_mul(1013904223);
+                (n % 1000) as f64 / 1000.0
+            } else {
+                (row * cols + col) as f64 / total
+            };
+            if order <= p {
+                let x = col * size;
+                let y = row * size;
+                out.push((x, y, (size.min(w - x)) as u32, (size.min(h - y)) as u32));
+            }
+        }
+    }
+    out
+}
+
+fn circle_rects(w: i32, h: i32, p: f64) -> Vec<(i32, i32, u32, u32)> {
+    let cx = w as f64 * 0.5;
+    let cy = h as f64 * 0.5;
+    let radius = p * (cx.hypot(cy));
+    let mut out = Vec::new();
+    for y in 0..h {
+        let dy = y as f64 + 0.5 - cy;
+        let span = (radius * radius - dy * dy).max(0.0).sqrt();
+        if span <= 0.0 {
+            continue;
+        }
+        let x0 = (cx - span).floor().max(0.0) as i32;
+        let x1 = (cx + span).ceil().min(w as f64) as i32;
+        if x1 > x0 {
+            out.push((x0, y, (x1 - x0) as u32, 1));
+        }
+    }
+    out
+}
+
+fn crack_rects(w: i32, h: i32, p: f64, size: i64) -> Vec<(i32, i32, u32, u32)> {
+    let size = if size > 0 { size as i32 } else { 16 };
+    let cols = (w + size - 1) / size;
+    let mut out = Vec::new();
+    for col in 0..cols {
+        let fall = ((p * h as f64) - col as f64).max(0.0).min(h as f64) as i32;
+        if fall <= 0 {
+            continue;
+        }
+        let x = col * size;
+        out.push((x, 0, size.min(w - x) as u32, fall as u32));
+    }
+    out
+}
+
+fn fan_rects(w: i32, h: i32, p: f64, both: bool) -> Vec<(i32, i32, u32, u32)> {
+    let cx = w as f64 * 0.5;
+    let cy = h as f64 * 0.5;
+    let limit = p * std::f64::consts::PI;
+    let mut out = Vec::new();
+    for y in 0..h {
+        let mut run = None;
+        for x in 0..w {
+            let ang = (y as f64 - cy).atan2(x as f64 - cx).abs();
+            let open = if both {
+                ang <= limit || (std::f64::consts::PI - ang) <= limit
+            } else {
+                ang <= limit
+            };
+            match (open, run) {
+                (true, None) => run = Some(x),
+                (false, Some(start)) => {
+                    out.push((start, y, (x - start) as u32, 1));
+                    run = None;
+                }
+                _ => {}
+            }
+        }
+        if let Some(start) = run {
+            out.push((start, y, (w - start) as u32, 1));
+        }
+    }
+    out
+}
+
+/// Celdas cuya luminancia de máscara ya quedó bajo el avance.
+/// `graphic.html`: la máscara es una imagen. El umbral por gris es **interpretación**.
+pub fn mask_rects(
+    progress: f64,
+    width: u32,
+    height: u32,
+    mask_w: u32,
+    mask_h: u32,
+    rgba: &[u8],
+) -> Vec<(i32, i32, u32, u32)> {
+    if mask_w == 0 || mask_h == 0 || rgba.len() < (mask_w * mask_h * 4) as usize {
+        return vec![];
+    }
+    let cell = 8u32;
+    let mut out = Vec::new();
+    let mut y = 0;
+    while y < height {
+        let mut x = 0;
+        while x < width {
+            let mx = x * mask_w / width.max(1);
+            let my = y * mask_h / height.max(1);
+            let i = ((my * mask_w + mx) * 4) as usize;
+            let gray = (rgba[i] as u16 + rgba[i + 1] as u16 + rgba[i + 2] as u16) / 3;
+            if (gray as f64) / 255.0 <= progress {
+                out.push((
+                    x as i32,
+                    y as i32,
+                    cell.min(width - x),
+                    cell.min(height - y),
+                ));
+            }
+            x += cell;
+        }
+        y += cell;
+    }
+    out
 }
 
 fn scroll_rect(
@@ -347,5 +488,10 @@ mod tests {
         assert!(geometric_wipe(2));
         assert!(!geometric_wipe(1));
         assert!(!geometric_wipe(15));
+        assert!(geometric_wipe(18));
+        let spot = revealed_rects(18, 1.0, 0.0, 40, 20, 0, 0, false);
+        assert!(!spot.is_empty());
+        let mask = mask_rects(0.5, 16, 8, 2, 1, &[0, 0, 0, 255, 255, 255, 255, 255]);
+        assert_eq!(mask.len(), 1);
     }
 }

@@ -129,6 +129,29 @@ impl Vm {
         if !super::wipe::geometric_wipe(fade.wipe) {
             return None;
         }
+        if super::wipe::mask_wipe(fade.wipe) {
+            let image = self.vfs_image(&fade.source).or_else(|| {
+                let resolved = self
+                    .assets
+                    .data()
+                    .resolve(&fade.source, crate::assets::IMAGE_EXTS)?;
+                match self.assets.try_get(&resolved) {
+                    Some(crate::assets::Asset::Image(image)) => Some(image),
+                    _ => None,
+                }
+            });
+            let Some(image) = image else {
+                return Some(vec![]);
+            };
+            return Some(super::wipe::mask_rects(
+                fade.progress(self.now),
+                width,
+                height,
+                image.w,
+                image.h,
+                &image.rgba,
+            ));
+        }
         Some(super::wipe::revealed_rects(
             fade.wipe,
             fade.progress(self.now),
