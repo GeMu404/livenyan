@@ -2660,6 +2660,58 @@ fn prop_motion_inc_accelerates_with_a_quadratic_curve() {
 }
 
 #[test]
+fn named_prop_motion_exists_until_it_finishes_and_honors_pause() {
+    // object.html: Exists("モーション名") dice si el movimiento terminó.
+    // Paused del LSB y el despause por SetProp: no confirmado.
+    let mut vm = fixture_vm();
+    vm.scene.create(
+        "box",
+        Kind::Box,
+        HashMap::from([(Prop::LEFT, Value::Int(0))]),
+    );
+    vm.now = 0.0;
+    vm.step_prop_motion(&cmd(
+        CmdType::PropMotion,
+        vec![
+            (
+                "Name",
+                crate::lsb::Field::Expr(literal(Param::Str("slide".into()))),
+            ),
+            (
+                "ObjName",
+                crate::lsb::Field::Expr(literal(Param::Str("box".into()))),
+            ),
+            (
+                "ObjProp",
+                crate::lsb::Field::Expr(literal(Param::Str("PR_LEFT".into()))),
+            ),
+            ("Value", crate::lsb::Field::Expr(literal(Param::Int(100)))),
+            ("Time", crate::lsb::Field::Expr(literal(Param::Int(100)))),
+            (
+                "Paused",
+                crate::lsb::Field::Expr(literal(Param::Flag(true))),
+            ),
+        ],
+    ));
+    assert_eq!(
+        vm.call_engine(Func::EXISTS, &[Value::Str("slide".into())], &[]),
+        Some(Value::Bool(true))
+    );
+    vm.scene.update(80.0);
+    assert_eq!(vm.scene.get("box").unwrap().int(Prop::LEFT, -1), 0);
+    vm.now = 80.0;
+    assert!(vm.scene.set_motion_paused("slide", false, vm.now));
+    vm.scene.update(130.0);
+    assert_eq!(vm.scene.get("box").unwrap().int(Prop::LEFT, -1), 50);
+    vm.scene.update(180.0);
+    assert_eq!(vm.scene.get("box").unwrap().int(Prop::LEFT, -1), 100);
+    assert_eq!(
+        vm.call_engine(Func::EXISTS, &[Value::Str("slide".into())], &[]),
+        Some(Value::Bool(false))
+    );
+}
+
+#[test]
 fn mouse_xy_are_readable_and_writable_system_variables() {
     let mut vm = fixture_vm();
     vm.mouse_move(12.4, 34.6);

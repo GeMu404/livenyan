@@ -43,6 +43,8 @@ impl Vm {
                         crate::lsb::prop_name(p)
                     );
                     self.scene.set(ROOT, p, v);
+                } else if p == Prop::PAUSED && self.scene.motion_named(&obj) {
+                    self.scene.set_motion_paused(&obj, v.truthy(), self.now);
                 } else if !self.scene.set(&obj, p, v) && !obj.is_empty() {
                     // LiveMaker: SetProp sobre objeto inexistente es no-op (no error).
                     // Los scripts novel a menudo tocan controles opcionales (barra de
@@ -128,6 +130,7 @@ impl Vm {
 
     /// PropMotion: anima una propiedad numérica desde su valor actual hasta el destino.
     pub(crate) fn step_prop_motion(&mut self, c: &Command) -> String {
+        let motion_name = self.eval(c.expr("Name")).as_str();
         let obj = self.eval(c.expr("ObjName")).as_str();
         let pv = self.eval(c.expr("ObjProp"));
         let to = self.eval(c.expr("Value")).as_f64();
@@ -139,17 +142,21 @@ impl Vm {
             2 => MotionEase::Decel,
             _ => MotionEase::Linear,
         };
+        // LSB `Paused` (≥108). El manual del comando no lo nombra: **no confirmado**.
+        let paused = self.eval(c.expr("Paused")).truthy();
         if let Some(p) = prop_of(&pv) {
             let from = self
                 .scene
                 .get(&obj)
-                .map(|o| o.int(p, 0) as f64)
+                .and_then(|o| o.get(p).map(Value::as_f64))
                 .unwrap_or(0.0);
             let detail = format!(
-                "{obj:?}.{} {from}->{to} in {dur}ms",
-                crate::lsb::prop_name(p)
+                "{obj:?}.{} {from}->{to} in {dur}ms{}",
+                crate::lsb::prop_name(p),
+                if paused { " paused" } else { "" }
             );
             self.scene.add_motion(Motion {
+                name: (!motion_name.is_empty()).then_some(motion_name),
                 obj,
                 prop: p,
                 from,
@@ -157,6 +164,8 @@ impl Vm {
                 start: self.now,
                 dur,
                 ease,
+                paused,
+                paused_at: paused.then_some(self.now),
             });
             detail
         } else {

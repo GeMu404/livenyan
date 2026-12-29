@@ -2195,6 +2195,15 @@ impl Vm {
             }
         }
 
+        if self.scene.get(obj).is_none()
+            && let Some(paused) = self.scene.motion_paused(obj)
+        {
+            return match p {
+                Prop::PAUSED => Value::Bool(paused),
+                Prop::PLAYING => Value::Bool(!paused),
+                _ => Value::Int(0),
+            };
+        }
         let (exists, v) = if obj == ROOT {
             (
                 true,

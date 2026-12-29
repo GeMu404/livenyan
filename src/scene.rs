@@ -406,6 +406,8 @@ mod zoom_tests {
 
 #[derive(Debug, Clone)]
 pub struct Motion {
+    /// Nombre del PropMotion. `object.html`: `Exists("モーション名")`.
+    pub name: Option<String>,
     pub obj: String,
     pub prop: u8,
     pub from: f64,
@@ -413,6 +415,9 @@ pub struct Motion {
     pub start: f64,
     pub dur: f64,
     pub ease: MotionEase,
+    /// LSB `Paused` (≥108). El manual del comando no lo nombra: **no confirmado**.
+    pub paused: bool,
+    pub paused_at: Option<f64>,
 }
 
 /// Curva de una interpolación de propiedad.
@@ -1112,10 +1117,54 @@ impl Scene {
         self.motions.push(m);
     }
 
+    pub fn motion_named(&self, name: &str) -> bool {
+        !name.is_empty()
+            && self
+                .motions
+                .iter()
+                .any(|motion| motion.name.as_deref() == Some(name))
+    }
+
+    pub fn motion_paused(&self, name: &str) -> Option<bool> {
+        self.motions
+            .iter()
+            .find(|motion| motion.name.as_deref() == Some(name))
+            .map(|motion| motion.paused)
+    }
+
+    /// Pausa o reanuda un PropMotion con nombre. Reanudar corre el `start`:
+    /// **interpretación livenyan**. El manual no describe el despause.
+    pub fn set_motion_paused(&mut self, name: &str, paused: bool, now: f64) -> bool {
+        let Some(motion) = self
+            .motions
+            .iter_mut()
+            .find(|motion| motion.name.as_deref() == Some(name))
+        else {
+            return false;
+        };
+        if paused == motion.paused {
+            return true;
+        }
+        if paused {
+            motion.paused = true;
+            motion.paused_at = Some(now);
+        } else {
+            if let Some(at) = motion.paused_at {
+                motion.start += now - at;
+            }
+            motion.paused = false;
+            motion.paused_at = None;
+        }
+        true
+    }
+
     /// Avanza las animaciones de propiedades.
     pub fn update(&mut self, now: f64) {
         let mut done = vec![];
         for (i, m) in self.motions.iter().enumerate() {
+            if m.paused && now.is_finite() {
+                continue;
+            }
             if now < m.start {
                 continue;
             }

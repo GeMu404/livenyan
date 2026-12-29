@@ -427,6 +427,7 @@ impl Vm {
                 self.scene.create(&obj, kind, props);
                 if time > 0.0 {
                     self.scene.add_motion(Motion {
+                        name: None,
                         obj: obj.clone(),
                         prop: Prop::ALPHA,
                         from: 0.0,
@@ -434,6 +435,8 @@ impl Vm {
                         start: self.now,
                         dur: time,
                         ease: crate::scene::MotionEase::Linear,
+                        paused: false,
+                        paused_at: None,
                     });
                 }
                 if let Some(movie) = movie {

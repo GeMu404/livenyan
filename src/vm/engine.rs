@@ -52,12 +52,22 @@ impl Env for Vm {
                         a.get(2).cloned().unwrap_or_default(),
                     )));
                 }
-                Value::Bool(
-                    self.scene
-                        .set(&s(0), p, a.get(2).cloned().unwrap_or_default()),
-                )
+                let value = a.get(2).cloned().unwrap_or_default();
+                if p == Prop::PAUSED && self.scene.motion_named(&s(0)) {
+                    // Despausar con SetProp: pista livemaker_player. El manual
+                    // no lo describe → **no confirmado**.
+                    return Some(Value::Bool(self.scene.set_motion_paused(
+                        &s(0),
+                        value.truthy(),
+                        self.now,
+                    )));
+                }
+                Value::Bool(self.scene.set(&s(0), p, value))
             }
-            Func::EXISTS => Value::Bool(self.scene.get(&s(0)).is_some()),
+            // object.html: Exists("モーション名") dice si el PropMotion sigue vivo.
+            Func::EXISTS => {
+                Value::Bool(self.scene.get(&s(0)).is_some() || self.scene.motion_named(&s(0)))
+            }
             Func::VAREXISTS => {
                 let n = match raw.first() {
                     Some(Param::Var(n)) if !n.starts_with("____") => n.clone(),
