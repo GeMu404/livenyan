@@ -313,6 +313,17 @@ impl Obj {
         )
     }
 
+    /// Frame GAL a mostrar. **fuente primaria** `graphic.html`: `PR_INDEX` es
+    /// el número de frame (0～). El menú usa `PR_INDEX` para otra cosa.
+    pub fn display_frame(&self) -> usize {
+        if matches!(self.kind, Kind::Image | Kind::Button | Kind::Tile)
+            && let Some(v) = self.props.get(&Prop::INDEX)
+        {
+            return v.as_int().max(0) as usize;
+        }
+        self.frame
+    }
+
     /// `docs/livenovel/graphic.html` (マウス透過) nombra IM_NONE / IM_ALL /
     /// IM_CLICK / IM_LCLICK / IM_RCLICK y no da los enteros. El novel system
     /// escribe 0 (recibe), 1 (ignora todo) y 4 (ignora el clic izquierdo).
@@ -702,6 +713,10 @@ impl Scene {
                             Value::Int((rad * 256.0 / std::f64::consts::TAU).round() as i64),
                         );
                     }
+                } else if prop == Prop::INDEX
+                    && matches!(o.kind, Kind::Image | Kind::Button | Kind::Tile)
+                {
+                    o.frame = v.as_int().max(0) as usize;
                 }
                 true
             }
@@ -1433,5 +1448,19 @@ mod tests {
         );
         assert!(scene.set("box", Prop::CLIPWIDTH, Value::Int(0)));
         assert_eq!(scene.display_clip(scene.get("box").unwrap()), None);
+    }
+
+    #[test]
+    fn index_selects_the_gal_frame_on_an_image() {
+        // graphic.html: PR_INDEX es el frame a mostrar (0～).
+        let mut scene = Scene::default();
+        scene.create("cg", Kind::Image, HashMap::new());
+        assert_eq!(scene.get("cg").unwrap().display_frame(), 0);
+        assert!(scene.set("cg", Prop::INDEX, Value::Int(2)));
+        assert_eq!(scene.get("cg").unwrap().display_frame(), 2);
+        assert_eq!(scene.get("cg").unwrap().frame, 2);
+        scene.create("menu", Kind::Menu, HashMap::new());
+        assert!(scene.set("menu", Prop::INDEX, Value::Int(3)));
+        assert_eq!(scene.get("menu").unwrap().display_frame(), 0);
     }
 }

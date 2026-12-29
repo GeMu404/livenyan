@@ -660,6 +660,7 @@ impl Vm {
             }
             if let Some(o) = self.scene.get_mut(&n) {
                 o.frame = idx;
+                o.props.insert(Prop::INDEX, Value::Int(idx as i64));
                 o.props.insert(Prop::PLAYING, Value::Bool(!done));
                 if done {
                     o.anim = None;

@@ -1275,9 +1275,10 @@ pub(super) fn draw_scene(
                     st!() = "loading (texture not ready)";
                     continue;
                 };
-                let fkey = format!("{key}#{}", o.frame);
-                let has_frame = o.frame == 0 || gfx.images.contains_key(&fkey);
-                let current_key = if o.frame > 0 && has_frame {
+                let frame = o.display_frame();
+                let fkey = format!("{key}#{frame}");
+                let has_frame = frame == 0 || gfx.images.contains_key(&fkey);
+                let current_key = if frame > 0 && has_frame {
                     fkey
                 } else {
                     key.clone()
@@ -1319,8 +1320,7 @@ pub(super) fn draw_scene(
                 } else {
                     None
                 };
-                let (current_frame, next_frame, progress) =
-                    blend.unwrap_or((o.frame, o.frame, 0.0));
+                let (current_frame, next_frame, progress) = blend.unwrap_or((frame, frame, 0.0));
                 let current_key = if current_frame == 0 {
                     key.clone()
                 } else {
