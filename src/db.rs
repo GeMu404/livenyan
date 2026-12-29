@@ -137,6 +137,22 @@ impl Db {
                 self.tables.insert(s(a, 1), src);
                 Value::Bool(true)
             }
+            // calc.html: DBClearTable borra todas las tablas.
+            Func::DBCLEARTABLE => {
+                self.tables.clear();
+                self.active.clear();
+                Value::Bool(true)
+            }
+            // calc.html: DBClearRecord borra los registros y deja los campos.
+            Func::DBCLEARRECORD => {
+                let (t, _) = self.split(a);
+                let Some(tb) = self.tables.get_mut(&t) else {
+                    return Some(Value::Bool(false));
+                };
+                tb.rows.clear();
+                tb.recno = 0;
+                Value::Bool(true)
+            }
             Func::DBLOADTSVFILE => {
                 let (t, r) = self.split(a);
                 let (t, file) = if r.len() >= 2 {
@@ -172,17 +188,6 @@ impl Db {
                         if tb.recno < tb.rows.len() {
                             tb.rows.remove(tb.recno);
                         }
-                        Value::Bool(true)
-                    }
-                    Func::DBCLEARRECORD => {
-                        if let Some(row) = tb.rows.get_mut(tb.recno) {
-                            row.iter_mut().for_each(|v| *v = Value::Empty);
-                        }
-                        Value::Bool(true)
-                    }
-                    Func::DBCLEARTABLE => {
-                        tb.rows.clear();
-                        tb.recno = 0;
                         Value::Bool(true)
                     }
                     Func::DBGETINT | Func::DBGETFLOAT | Func::DBGETBOOL | Func::DBGETSTR => {
@@ -329,5 +334,35 @@ mod tests {
             ),
             Some(Value::Str("a".into()))
         );
+    }
+
+    #[test]
+    fn clear_record_keeps_fields_and_clear_table_drops_all() {
+        let mut db = Db::default();
+        let load = |_: &str| None;
+        db.call(Func::DBCREATETABLE, &[Value::Str("t".into())], &load);
+        db.call(
+            Func::DBADDFIELD,
+            &[Value::Str("t".into()), Value::Str("name".into())],
+            &load,
+        );
+        db.call(Func::DBINSERT, &[Value::Str("t".into())], &load);
+        db.call(Func::DBCREATETABLE, &[Value::Str("u".into())], &load);
+        assert_eq!(
+            db.call(Func::DBCLEARRECORD, &[Value::Str("t".into())], &load),
+            Some(Value::Bool(true))
+        );
+        assert_eq!(
+            db.call(Func::DBRECORDCOUNT, &[Value::Str("t".into())], &load),
+            Some(Value::Int(0))
+        );
+        assert!(db.tables["t"].fields.iter().any(|f| f == "name"));
+        assert_eq!(db.tables.len(), 2);
+        assert_eq!(
+            db.call(Func::DBCLEARTABLE, &[], &load),
+            Some(Value::Bool(true))
+        );
+        assert!(db.tables.is_empty());
+        assert!(db.active.is_empty());
     }
 }
