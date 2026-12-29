@@ -102,7 +102,7 @@ Ids: `src/lsb/names.rs`. Parse: `src/lsb/mod.rs`.
 | 38–39 | GameSave / GameLoad | `ok` / `partial` | Save slots | Globals + page/label | No snapshot escena completo |
 | 40 | PCReset | `ok` | PC → Page; AllClear = stack | `step_pc_reset` | **fuente primaria** `sequence.html`「PCリセット」 |
 | 41 | Reset | `ok` | Wipe escena + vars (≠ status) + stack → Page | `step_reset`; status = scope 3 | **fuente primaria** `sequence.html`「リセット」 |
-| 42 | Sound | `ok` | Audio canal | SDL3 | |
+| 42 | Sound | `ok` | Audio canal | Cada canal conserva su volumen; `PR_VOLUME` 0–1000 y `PR_PAN`/`BALANCE` −10000–10000 (`media.html`). Curva de pan lineal: **no confirmado** | SDL3 |
 | 43 | EditNew | `ok` | Edit | | |
 | 44 | MemoNew | `placeholder` | Memo | Objeto vacío | |
 | 45 | Terminate | `ok` | Fin programa | `State::Ended` | |

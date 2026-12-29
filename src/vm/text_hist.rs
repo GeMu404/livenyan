@@ -379,6 +379,7 @@ mod tests {
                 channel,
                 file,
                 volume,
+                pan: 0,
                 repeat: true,
             }) if channel == "VOICE" && file == "se.wav" && *volume == 0.5
         ));

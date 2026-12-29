@@ -80,6 +80,7 @@ pub enum Event {
         channel: String,
         file: String,
         volume: f32,
+        pan: i32,
         repeat: bool,
     },
     StopSound {

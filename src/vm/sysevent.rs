@@ -495,6 +495,7 @@ impl Vm {
                             channel: channel.clone(),
                             file,
                             volume: volume_gain(volume),
+                            pan: 0,
                             repeat,
                         });
                     }

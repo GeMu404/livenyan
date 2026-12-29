@@ -14,6 +14,7 @@ struct Chan {
     repeat_cursor: usize,
     base_gain: f32,
     gain: f32,
+    pan: i32,
     fade_out: Option<FadeOut>,
 }
 
@@ -28,6 +29,7 @@ struct PendingPlay {
     channel: String,
     file: String,
     volume: f32,
+    pan: i32,
     repeat: bool,
 }
 
@@ -58,8 +60,47 @@ fn bounded_gain(gain: f32) -> f32 {
     }
 }
 
-fn mixed_gain(base_gain: f32, active_channels: usize) -> f32 {
-    bounded_gain(base_gain / active_channels.max(1) as f32)
+/// `media.html`: バランス −10000(左)～10000(右). Curva lineal: **no confirmado**.
+fn pan_gains(pan: i32) -> (f32, f32) {
+    let t = (pan.clamp(-10_000, 10_000) as f32) / 10_000.0;
+    if t <= 0.0 {
+        (1.0, 1.0 + t)
+    } else {
+        (1.0 - t, 1.0)
+    }
+}
+
+fn panned_samples(samples: &[i16], channels: u16, pan: i32) -> Vec<i16> {
+    if pan == 0 {
+        return samples.to_vec();
+    }
+    let (left, right) = pan_gains(pan);
+    let scale = |sample: i16, gain: f32| -> i16 {
+        (f32::from(sample) * gain)
+            .round()
+            .clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16
+    };
+    match channels {
+        1 => samples
+            .iter()
+            .flat_map(|sample| [scale(*sample, left), scale(*sample, right)])
+            .collect(),
+        2 => samples
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .flat_map(|pair| [scale(pair[0], left), scale(pair[1], right)])
+            .collect(),
+        _ => samples.to_vec(),
+    }
+}
+
+fn output_channels(channels: u16, pan: i32) -> u16 {
+    if pan != 0 && (channels == 1 || channels == 2) {
+        2
+    } else {
+        channels
+    }
 }
 
 fn smooth_gain(current: f32, target: f32, elapsed: Duration) -> f32 {
@@ -121,7 +162,7 @@ impl Audio {
         })
     }
 
-    pub fn play(&mut self, channel: String, file: String, volume: f32, repeat: bool) {
+    pub fn play(&mut self, channel: String, file: String, volume: f32, pan: i32, repeat: bool) {
         self.pending.retain(|p| p.channel != channel);
         self.chans.remove(&channel);
         if !volume.is_finite() || !(0.0..=1.0).contains(&volume) {
@@ -131,6 +172,7 @@ impl Audio {
             channel,
             file,
             volume: bounded_gain(volume),
+            pan,
             repeat,
         });
     }
@@ -203,6 +245,7 @@ impl Audio {
                 let channels = usize::from(c.pcm.channels);
                 let chunk_samples = (c.pcm.rate as usize).saturating_mul(channels);
                 let chunk = next_loop_chunk(&c.pcm.samples, &mut c.repeat_cursor, chunk_samples);
+                let chunk = panned_samples(&chunk, c.pcm.channels, c.pan);
                 if let Err(error) = c.stream.put_data_i16(&chunk) {
                     log::warn!("cannot refill audio channel {channel:?}: {error}");
                     return false;
@@ -210,11 +253,10 @@ impl Audio {
             }
             c.repeat || queued_bytes > 0
         });
-        let active_channels = self.chans.len().max(1);
         let elapsed = self.last_gain_update.elapsed();
         self.last_gain_update = Instant::now();
         self.chans.retain(|channel, c| {
-            let base_gain = c.fade_out.map_or(c.base_gain, |fade_out| {
+            let target_gain = c.fade_out.map_or(c.base_gain, |fade_out| {
                 faded_gain(
                     fade_out.start_gain,
                     fade_out.started_at.elapsed(),
@@ -222,7 +264,6 @@ impl Audio {
                 )
                 .unwrap_or(0.0)
             });
-            let target_gain = mixed_gain(base_gain, active_channels);
             let gain = smooth_gain(c.gain, target_gain, elapsed);
             if (gain - c.gain).abs() > 0.001 {
                 if let Err(error) = c.stream.set_gain(gain) {
@@ -250,7 +291,7 @@ impl Audio {
         }
         let spec = AudioSpec {
             freq: Some(pcm.rate as i32),
-            channels: Some(pcm.channels as i32),
+            channels: Some(i32::from(output_channels(pcm.channels, p.pan))),
             format: Some(AudioFormat::S16LE),
         };
         let stream = self
@@ -262,15 +303,10 @@ impl Audio {
             .bind_stream(&stream)
             .map_err(|e| e.to_string())?;
         let base_gain = bounded_gain(p.volume * self.master);
-        let gain = if self.chans.is_empty() {
-            base_gain
-        } else {
-            0.0
-        };
+        let gain = base_gain;
         stream.set_gain(gain).map_err(|e| e.to_string())?;
-        stream
-            .put_data_i16(&pcm.samples)
-            .map_err(|e| e.to_string())?;
+        let samples = panned_samples(&pcm.samples, pcm.channels, p.pan);
+        stream.put_data_i16(&samples).map_err(|e| e.to_string())?;
         stream.resume().map_err(|e| e.to_string())?;
         log::debug!(
             "started audio channel {:?} from {:?}: {} Hz, {} channel(s), {} samples, channel gain {:.3}, master gain {:.3}, effective gain {:.3}, repeat={}",
@@ -293,6 +329,7 @@ impl Audio {
                 repeat_cursor: 0,
                 base_gain,
                 gain,
+                pan: p.pan,
                 fade_out: None,
             },
         );
@@ -303,7 +340,8 @@ impl Audio {
 #[cfg(test)]
 mod tests {
     use super::{
-        bounded_gain, faded_gain, mixed_gain, next_loop_chunk, repeat_needs_refill, smooth_gain,
+        bounded_gain, faded_gain, next_loop_chunk, pan_gains, panned_samples, repeat_needs_refill,
+        smooth_gain,
     };
     use crate::assets::Pcm;
     use std::time::Duration;
@@ -318,12 +356,14 @@ mod tests {
     }
 
     #[test]
-    fn mixed_gain_keeps_simultaneous_full_scale_channels_below_clipping() {
-        let gains: Vec<f32> = (0..5).map(|_| mixed_gain(1.0, 5)).collect();
-        assert!(gains.iter().all(|gain| *gain == 0.2));
-        assert!(gains.iter().sum::<f32>() <= 1.0);
-        assert_eq!(mixed_gain(0.5, 2), 0.25);
-        assert_eq!(mixed_gain(1.0, 0), 1.0);
+    fn pan_sends_full_level_to_one_side() {
+        assert_eq!(pan_gains(0), (1.0, 1.0));
+        assert_eq!(pan_gains(-10_000), (1.0, 0.0));
+        assert_eq!(pan_gains(10_000), (0.0, 1.0));
+        let stereo = panned_samples(&[1000, -1000], 2, -10_000);
+        assert_eq!(stereo, vec![1000, 0]);
+        let mono = panned_samples(&[1000], 1, 10_000);
+        assert_eq!(mono, vec![0, 1000]);
     }
 
     #[test]

@@ -908,10 +908,11 @@ pub fn run(
                     channel,
                     file,
                     volume,
+                    pan,
                     repeat,
                 } => {
                     if let Some(a) = audio.as_mut() {
-                        a.play(channel, file, volume, repeat)
+                        a.play(channel, file, volume, pan, repeat)
                     }
                 }
                 VmEvent::StopSound { channel } => {

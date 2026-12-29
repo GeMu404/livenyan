@@ -26,7 +26,11 @@ impl Vm {
             .get(&Prop::REPEAT)
             .map(|v| v.truthy())
             .unwrap_or(false);
-        let detail = format!("ch={ch:?} src={src:?} vol={vol} repeat={repeat}");
+        let pan = props
+            .get(&Prop::BALANCE)
+            .map(|v| v.as_int() as i32)
+            .unwrap_or(0);
+        let detail = format!("ch={ch:?} src={src:?} vol={vol} pan={pan} repeat={repeat}");
         match self.assets.data().resolve(&src, SOUND_EXTS) {
             Some(file) => {
                 self.assets.request(&file);
@@ -34,6 +38,7 @@ impl Vm {
                     channel: ch.clone(),
                     file,
                     volume: volume_gain(vol),
+                    pan,
                     repeat,
                 })
             }
@@ -54,11 +59,13 @@ impl Vm {
             let src = o.str(Prop::SOURCE);
             if let Some(file) = self.assets.data().resolve(&src, SOUND_EXTS) {
                 let vol = volume_gain(o.int(Prop::VOLUME, 1000) as f64);
+                let pan = o.int(Prop::BALANCE, 0) as i32;
                 let repeat = o.get(Prop::REPEAT).is_some_and(|v| v.truthy());
                 self.events.push(Event::PlaySound {
                     channel: t.clone(),
                     file,
                     volume: vol,
+                    pan,
                     repeat,
                 });
             }
