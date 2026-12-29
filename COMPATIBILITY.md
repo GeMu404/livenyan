@@ -209,6 +209,8 @@ Diseño estable: **no** son bugs ni “hasta que haya 1:1”.
 | HANTOZEN | `ok` | Semiancho ASCII → ancho completo (`calc.html`) |
 | ENCODEDATE / ENCODETIME | `ok` / `no confirmado` | Fecha+hora sumables como el manual; origen TDateTime 1899-12-30 |
 | STRINGTOARRAY | `ok` | Parte por salto o separador; vacío → una celda (`calc.html`) |
+| SETARRAY / GETARRAYSIZE | `ok` | SetArray fija tamaños, también 2D. GetArraySize sin dim = celdas; dim 0 = último índice (`calc.html`) |
+| ADDARRAY / INSERTARRAY / DELETEARRAY / TRIMARRAY | `ok` | Concatenan o recortan 1D según los ejemplos de `calc.html` |
 | GETDISPLAYMODE | `ok` | Siempre 0 (**I10**) |
 | DB* | `ok` / `partial` | Subset en `src/db.rs` |
 | Resto unimpl | `unimpl` | `unimpl:func …` en `--trace` |

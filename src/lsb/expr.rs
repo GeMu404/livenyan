@@ -145,7 +145,7 @@ fn numeric_value(value: &Value) -> Value {
 /// Evalúa una expresión. Las temporales `____*` viven solo durante la evaluación.
 pub fn eval(lp: &LiveParser, env: &mut dyn Env) -> Value {
     let mut temps: HashMap<&str, Value> = HashMap::new();
-    let mut array_lvalues: HashMap<&str, (String, usize)> = HashMap::new();
+    let mut array_lvalues: HashMap<&str, (String, Vec<usize>)> = HashMap::new();
     let mut last = Value::Empty;
     for e in &lp.entries {
         let mut args = Vec::with_capacity(e.operands.len());
@@ -163,17 +163,10 @@ pub fn eval(lp: &LiveParser, env: &mut dyn Env) -> Value {
         let v = match e.op {
             op::TO => {
                 let val = args.last().cloned().unwrap_or_default();
-                if let Some((arr_name, idx)) = array_lvalues.get(e.name.as_str()) {
-                    let mut arr = match env.get_var(arr_name) {
-                        Value::Array(v) => v,
-                        Value::Empty => vec![],
-                        other => vec![other],
-                    };
-                    if *idx >= arr.len() {
-                        arr.resize(*idx + 1, Value::Empty);
-                    }
-                    arr[*idx] = val.clone();
-                    env.set_var(arr_name, Value::Array(arr));
+                if let Some((arr_name, indices)) = array_lvalues.get(e.name.as_str()) {
+                    let mut root = env.get_var(arr_name);
+                    set_indexed(&mut root, indices, val.clone());
+                    env.set_var(arr_name, root);
                 }
                 val
             }
@@ -213,26 +206,17 @@ pub fn eval(lp: &LiveParser, env: &mut dyn Env) -> Value {
             op::ESMALL => Value::Bool(cmp(&a, &b).is_le()),
             op::COMBOSTR => Value::Str(a.as_str() + &b.as_str()),
             op::DIMTO => {
-                if let (Some(Param::Var(arr_var)), Some(idx_val)) =
-                    (e.operands.first(), args.get(1))
+                if let Some(Param::Var(arr_var)) = e.operands.first()
+                    && args.get(1).is_some()
                     && !arr_var.starts_with("____")
                 {
-                    array_lvalues.insert(
-                        e.name.as_str(),
-                        (arr_var.clone(), idx_val.as_int().max(0) as usize),
-                    );
+                    let indices = args[1..]
+                        .iter()
+                        .map(|idx| idx.as_int().max(0) as usize)
+                        .collect();
+                    array_lvalues.insert(e.name.as_str(), (arr_var.clone(), indices));
                 }
-                let mut cur = a;
-                for idx in &args[1.min(args.len())..] {
-                    cur = match cur {
-                        Value::Array(v) => v
-                            .get(idx.as_int().max(0) as usize)
-                            .cloned()
-                            .unwrap_or_default(),
-                        _ => Value::Empty,
-                    };
-                }
-                cur
+                indexed_value(&a, &args[1.min(args.len())..])
             }
             op::FUNC => call_func(e.func.unwrap_or(255), &args, &e.operands, env),
             op::NONE => Value::Empty,
@@ -285,6 +269,111 @@ fn var_name(raw: &[Param], i: usize) -> Option<&str> {
         Some(Param::Var(n)) if !n.starts_with("____") => Some(n),
         Some(Param::Str(s)) => Some(s),
         _ => None,
+    }
+}
+
+/// `calc.html`: `abc` y `abc[0]` se tratan igual.
+fn indexed_value(value: &Value, indices: &[Value]) -> Value {
+    let mut cur = value.clone();
+    for idx in indices {
+        let i = idx.as_int().max(0) as usize;
+        cur = match cur {
+            Value::Array(v) => v.get(i).cloned().unwrap_or_default(),
+            other if i == 0 => other,
+            _ => Value::Empty,
+        };
+    }
+    cur
+}
+
+fn set_indexed(root: &mut Value, indices: &[usize], val: Value) {
+    if indices.is_empty() {
+        *root = val;
+        return;
+    }
+    if !matches!(root, Value::Array(_)) {
+        if indices[0] == 0 && indices.len() == 1 {
+            *root = val;
+            return;
+        }
+        *root = Value::Array(vec![root.clone()]);
+    }
+    let Value::Array(arr) = root else {
+        return;
+    };
+    let i = indices[0];
+    if i >= arr.len() {
+        arr.resize(i + 1, Value::Empty);
+    }
+    if indices.len() == 1 {
+        arr[i] = val;
+    } else {
+        set_indexed(&mut arr[i], &indices[1..], val);
+    }
+}
+
+fn array_dims(value: &Value) -> Vec<usize> {
+    let mut dims = vec![];
+    let mut cur = value;
+    while let Value::Array(items) = cur {
+        dims.push(items.len());
+        let Some(first) = items.first() else {
+            break;
+        };
+        cur = first;
+    }
+    dims
+}
+
+fn resize_array(old: &Value, sizes: &[usize]) -> Value {
+    if sizes.is_empty() {
+        return Value::Array(vec![]);
+    }
+    let mut out = Vec::with_capacity(sizes[0]);
+    for i in 0..sizes[0] {
+        let prev = match old {
+            Value::Array(items) => items.get(i).cloned().unwrap_or(Value::Empty),
+            other if i == 0 => other.clone(),
+            _ => Value::Empty,
+        };
+        if sizes.len() == 1 {
+            out.push(prev);
+        } else {
+            out.push(resize_array(&prev, &sizes[1..]));
+        }
+    }
+    Value::Array(out)
+}
+
+fn array_cells(value: &Value) -> Vec<Value> {
+    match value {
+        Value::Array(items) => items.clone(),
+        other => vec![other.clone()],
+    }
+}
+
+fn fill_array(value: &mut Value, fill: &Value) {
+    match value {
+        Value::Array(items) => {
+            for item in items {
+                fill_array(item, fill);
+            }
+        }
+        slot => *slot = fill.clone(),
+    }
+}
+
+fn same_array_shape(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Array(left), Value::Array(right)) => {
+            left.len() == right.len()
+                && left.iter().zip(right).all(|(l, r)| {
+                    same_array_shape(l, r)
+                        || (!matches!(l, Value::Array(_)) && !matches!(r, Value::Array(_)))
+                })
+        }
+        (Value::Array(_), _) | (_, Value::Array(_)) => false,
+        _ => true,
     }
 }
 
@@ -403,10 +492,17 @@ fn call_func(f: u8, a: &[Value], raw: &[Param], env: &mut dyn Env) -> Value {
                 v.as_str().chars().count()
             } as i64),
         },
-        Func::GETARRAYSIZE => Value::Int(match g(0) {
-            Value::Array(v) => v.len() as i64,
-            _ => 0,
-        }),
+        // calc.html: sin dimensión, tamaño como 1D; el ejemplo S[]=={10,20} da 200.
+        // Con dimensión 0 el mismo ejemplo da 20: el 0 es el último índice.
+        Func::GETARRAYSIZE => {
+            let dims = array_dims(&g(0));
+            if a.len() > 1 {
+                let dim = n(1).max(0) as usize;
+                Value::Int(dims.iter().rev().nth(dim).copied().unwrap_or(0) as i64)
+            } else {
+                Value::Int(dims.iter().product::<usize>() as i64)
+            }
+        }
         // Copy: índices en **bytes** CP932 (calc.html). JCopy: caracteres Unicode.
         Func::COPY => Value::Str(sjis_copy(&s(0), n(1), a.get(2).map(|v| v.as_int()))),
         Func::JCOPY => {
@@ -591,11 +687,7 @@ fn call_func(f: u8, a: &[Value], raw: &[Param], env: &mut dyn Env) -> Value {
                 let to = env.get_var(dst);
                 let same_kind = std::mem::discriminant(&from) == std::mem::discriminant(&to)
                     || matches!((&from, &to), (Value::Empty, _) | (_, Value::Empty));
-                let same_size = match (&from, &to) {
-                    (Value::Array(a), Value::Array(b)) => a.len() == b.len(),
-                    (Value::Array(_), _) | (_, Value::Array(_)) => false,
-                    _ => true,
-                };
+                let same_size = same_array_shape(&from, &to);
                 if same_kind && same_size {
                     env.set_var(dst, from);
                 }
@@ -606,10 +698,23 @@ fn call_func(f: u8, a: &[Value], raw: &[Param], env: &mut dyn Env) -> Value {
         Func::HANTOZEN => Value::Str(han_to_zen(&s(0))),
         Func::ENCODEDATE => Value::Float(encode_date(n(0), n(1), n(2))),
         Func::ENCODETIME => Value::Float(encode_time(n(0), n(1), n(2))),
+        // calc.html: SetArray fija el tamaño; SetArray(n,5,8,2) deja n[5,8,2].
+        Func::SETARRAY => {
+            let Some(name) = var_name(raw, 0) else {
+                return Value::Empty;
+            };
+            let sizes: Vec<usize> = a
+                .iter()
+                .skip(1)
+                .map(|v| v.as_int().clamp(0, 1_000_000) as usize)
+                .collect();
+            let current = env.get_var(name);
+            env.set_var(name, resize_array(&current, &sizes));
+            Value::Empty
+        }
         Func::ADDARRAY
         | Func::INSERTARRAY
         | Func::DELETEARRAY
-        | Func::SETARRAY
         | Func::TRIMARRAY
         | Func::UNIQUEARRAY
         | Func::SORTSTR => {
@@ -622,25 +727,31 @@ fn call_func(f: u8, a: &[Value], raw: &[Param], env: &mut dyn Env) -> Value {
                 other => vec![other],
             };
             match f {
-                Func::ADDARRAY => arr.extend(a.iter().skip(1).cloned()),
+                Func::ADDARRAY => arr.extend(array_cells(&g(1))),
                 Func::INSERTARRAY => {
                     let i = (n(1).max(0) as usize).min(arr.len());
-                    arr.insert(i, g(2));
+                    let extra = array_cells(&g(2));
+                    arr.splice(i..i, extra);
                 }
                 Func::DELETEARRAY => {
                     let i = n(1).max(0) as usize;
+                    let count = a.get(2).map(|v| v.as_int().max(0) as usize).unwrap_or(1);
                     if i < arr.len() {
-                        arr.remove(i);
+                        arr.drain(i..i.saturating_add(count).min(arr.len()));
                     }
                 }
-                Func::SETARRAY => {
-                    let i = n(1).max(0) as usize;
-                    if i >= arr.len() {
-                        arr.resize(i + 1, Value::Empty);
+                Func::TRIMARRAY => {
+                    if a.len() > 1 {
+                        let drop = g(1);
+                        arr.retain(|v| v != &drop);
+                    } else {
+                        arr.retain(|v| {
+                            !matches!(v, Value::Empty | Value::Int(0))
+                                && v.as_str() != "0"
+                                && !v.as_str().is_empty()
+                        });
                     }
-                    arr[i] = g(2);
                 }
-                Func::TRIMARRAY => arr.retain(|v| !v.as_str().trim().is_empty()),
                 Func::UNIQUEARRAY => {
                     let mut seen = std::collections::HashSet::new();
                     arr.retain(|v| seen.insert(v.as_str()));
@@ -659,11 +770,9 @@ fn call_func(f: u8, a: &[Value], raw: &[Param], env: &mut dyn Env) -> Value {
         }
         Func::FILLMEM => {
             if let Some(name) = var_name(raw, 0) {
-                let len = match env.get_var(name) {
-                    Value::Array(v) => v.len(),
-                    _ => 0,
-                };
-                env.set_var(name, Value::Array(vec![g(1); len]));
+                let mut value = env.get_var(name);
+                fill_array(&mut value, &g(1));
+                env.set_var(name, value);
             }
             Value::Empty
         }
@@ -1048,5 +1157,120 @@ mod tests {
             env.0["n1"],
             Value::Array(vec![Value::Int(2), Value::Int(3)])
         );
+    }
+
+    #[test]
+    fn set_array_resizes_two_dimensions_and_keeps_cells() {
+        let mut env = E(HashMap::new());
+        let set = LiveParser {
+            entries: vec![od(
+                op::FUNC,
+                "____arg",
+                Some(Func::SETARRAY),
+                vec![Param::Var("n".into()), Param::Int(2), Param::Int(3)],
+            )],
+        };
+        eval(&set, &mut env);
+        let size = LiveParser {
+            entries: vec![od(
+                op::FUNC,
+                "total",
+                Some(Func::GETARRAYSIZE),
+                vec![Param::Var("n".into())],
+            )],
+        };
+        assert_eq!(eval(&size, &mut env), Value::Int(6));
+        let dim0 = LiveParser {
+            entries: vec![od(
+                op::FUNC,
+                "d0",
+                Some(Func::GETARRAYSIZE),
+                vec![Param::Var("n".into()), Param::Int(0)],
+            )],
+        };
+        assert_eq!(eval(&dim0, &mut env), Value::Int(3));
+        env.0.insert("x".into(), Value::Int(1));
+        env.0.insert("y".into(), Value::Int(2));
+        let write = LiveParser {
+            entries: vec![
+                od(
+                    op::DIMTO,
+                    "____d_0",
+                    None,
+                    vec![
+                        Param::Var("n".into()),
+                        Param::Var("x".into()),
+                        Param::Var("y".into()),
+                    ],
+                ),
+                od(op::TO, "____d_0", None, vec![Param::Int(7)]),
+            ],
+        };
+        eval(&write, &mut env);
+        let read = LiveParser {
+            entries: vec![od(
+                op::DIMTO,
+                "cell",
+                None,
+                vec![
+                    Param::Var("n".into()),
+                    Param::Var("x".into()),
+                    Param::Var("y".into()),
+                ],
+            )],
+        };
+        assert_eq!(eval(&read, &mut env), Value::Int(7));
+        eval(&set, &mut env);
+        assert_eq!(eval(&read, &mut env), Value::Int(7));
+    }
+
+    #[test]
+    fn insert_and_delete_array_follow_the_manual_examples() {
+        let mut env = E(HashMap::new());
+        env.0
+            .insert("A".into(), Value::Array(vec![Value::Int(0), Value::Int(1)]));
+        env.0
+            .insert("B".into(), Value::Array(vec![Value::Int(2), Value::Int(3)]));
+        let insert = LiveParser {
+            entries: vec![od(
+                op::FUNC,
+                "____arg",
+                Some(Func::INSERTARRAY),
+                vec![
+                    Param::Var("A".into()),
+                    Param::Int(1),
+                    Param::Var("B".into()),
+                ],
+            )],
+        };
+        eval(&insert, &mut env);
+        assert_eq!(
+            env.0["A"],
+            Value::Array(vec![
+                Value::Int(0),
+                Value::Int(2),
+                Value::Int(3),
+                Value::Int(1)
+            ])
+        );
+        env.0.insert(
+            "A".into(),
+            Value::Array(vec![
+                Value::Int(0),
+                Value::Int(1),
+                Value::Int(2),
+                Value::Int(3),
+            ]),
+        );
+        let delete = LiveParser {
+            entries: vec![od(
+                op::FUNC,
+                "____arg",
+                Some(Func::DELETEARRAY),
+                vec![Param::Var("A".into()), Param::Int(1), Param::Int(2)],
+            )],
+        };
+        eval(&delete, &mut env);
+        assert_eq!(env.0["A"], Value::Array(vec![Value::Int(0), Value::Int(3)]));
     }
 }
