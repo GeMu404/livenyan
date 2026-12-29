@@ -338,6 +338,14 @@ pub enum MouseHit {
     Right,
 }
 
+fn intersect_rect(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)) -> (f64, f64, f64, f64) {
+    let x = a.0.max(b.0);
+    let y = a.1.max(b.1);
+    let r = (a.0 + a.2).min(b.0 + b.2);
+    let btm = (a.1 + a.3).min(b.1 + b.3);
+    (x, y, (r - x).max(0.0), (btm - y).max(0.0))
+}
+
 /// Igual que [`Obj::zoom_xy`], sobre un mapa de props (p. ej. al crear un Movie).
 pub fn zoom_xy_from_props(props: &HashMap<u8, Value>) -> (f64, f64) {
     let float = |p| props.get(&p).map(Value::as_f64);
@@ -946,6 +954,61 @@ impl Scene {
         (x - ox as f64 * zx, y - oy as f64 * zy, w, h)
     }
 
+    /// Recorte de pantalla de `o` y de sus padres.
+    ///
+    /// **fuente primaria** `graphic.html`: el rectángulo CLIP recorta también
+    /// a los hijos. Ancho o alto 0: no hay recorte. El origen relativo al
+    /// componente (esquina tras OFFSET) es **no confirmado**. CLIP no escala
+    /// con el zoom: **no confirmado**.
+    pub fn display_clip(&self, o: &Obj) -> Option<(f64, f64, f64, f64)> {
+        let mut clip = None;
+        let mut current = Some(o);
+        for _ in 0..32 {
+            let Some(cur) = current else {
+                break;
+            };
+            if let Some(rect) = self.component_clip(cur) {
+                clip = Some(match clip {
+                    Some(prev) => intersect_rect(prev, rect),
+                    None => rect,
+                });
+            }
+            let parent = cur.str(Prop::PARENT);
+            current = if parent.is_empty() {
+                None
+            } else {
+                self.get(&parent)
+            };
+        }
+        clip
+    }
+
+    fn component_clip(&self, o: &Obj) -> Option<(f64, f64, f64, f64)> {
+        let w = o.int(Prop::CLIPWIDTH, 0);
+        let h = o.int(Prop::CLIPHEIGHT, 0);
+        if w <= 0 || h <= 0 {
+            return None;
+        }
+        let (mut x, mut y) = self.abs_pos(o);
+        let motion = o.str(Prop::SOURCE).to_ascii_lowercase().ends_with(".lmt");
+        let (zx, zy) = if motion { (1.0, 1.0) } else { o.zoom_xy() };
+        if !motion && o.get(Prop::POSZOOMED).is_some_and(Value::truthy) {
+            x *= zx;
+            y *= zy;
+        }
+        let (ox, oy) = if motion {
+            (0, 0)
+        } else {
+            (o.int(Prop::OFFSETX, 0), o.int(Prop::OFFSETY, 0))
+        };
+        Some((
+            x - ox as f64 * zx + o.int(Prop::CLIPLEFT, 0) as f64,
+            y - oy as f64 * zy + o.int(Prop::CLIPTOP, 0) as f64,
+            w as f64,
+            h as f64,
+        ))
+    }
+
     /// Posición absoluta sumando las de los padres.
     pub fn abs_pos(&self, o: &Obj) -> (f64, f64) {
         let mut x = o.int(Prop::LEFT, 0) as f64;
@@ -1333,5 +1396,42 @@ mod tests {
         assert_eq!(scene.get("sprite").unwrap().int(Prop::ANGLE, -1), 128);
         assert!(scene.set("sprite", Prop::FLIPH, Value::Bool(true)));
         assert_eq!(scene.get("sprite").unwrap().flip_xy(), (true, false));
+    }
+
+    #[test]
+    fn clip_covers_the_component_and_its_children() {
+        // graphic.html: CLIP recorta también a los hijos; ancho o alto 0 = sin recorte.
+        let mut scene = Scene::default();
+        scene.create(
+            "box",
+            Kind::Box,
+            HashMap::from([
+                (Prop::LEFT, Value::Int(10)),
+                (Prop::TOP, Value::Int(20)),
+                (Prop::CLIPLEFT, Value::Int(4)),
+                (Prop::CLIPTOP, Value::Int(6)),
+                (Prop::CLIPWIDTH, Value::Int(30)),
+                (Prop::CLIPHEIGHT, Value::Int(40)),
+            ]),
+        );
+        scene.create(
+            "child",
+            Kind::Image,
+            HashMap::from([
+                (Prop::PARENT, Value::Str("box".into())),
+                (Prop::LEFT, Value::Int(2)),
+                (Prop::TOP, Value::Int(3)),
+            ]),
+        );
+        assert_eq!(
+            scene.display_clip(scene.get("box").unwrap()),
+            Some((14.0, 26.0, 30.0, 40.0))
+        );
+        assert_eq!(
+            scene.display_clip(scene.get("child").unwrap()),
+            Some((14.0, 26.0, 30.0, 40.0))
+        );
+        assert!(scene.set("box", Prop::CLIPWIDTH, Value::Int(0)));
+        assert_eq!(scene.display_clip(scene.get("box").unwrap()), None);
     }
 }

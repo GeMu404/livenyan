@@ -942,6 +942,19 @@ pub(super) fn draw_scene(
     let mut active_videos = HashSet::new();
     let mut drawn: Vec<Drawn> = Vec::with_capacity(order.len());
     for (z, o) in order.iter().enumerate() {
+        canvas.set_clip_rect(ClippingRect::None);
+        if let Some((cx, cy, cw, ch)) = vm.scene.display_clip(o) {
+            if cw <= 0.0 || ch <= 0.0 {
+                canvas.set_clip_rect(ClippingRect::Zero);
+            } else {
+                canvas.set_clip_rect(Rect::new(
+                    cx.round() as i32,
+                    cy.round() as i32,
+                    cw.round().max(1.0) as u32,
+                    ch.round().max(1.0) as u32,
+                ));
+            }
+        }
         let (x0, y0) = vm.scene.abs_pos(o);
         // NAME vacío en QUAKE = todos los objetos (script.html).
         let (qx, qy) = vm.quake_draw_offset(&o.name);
@@ -1906,6 +1919,7 @@ pub(super) fn draw_scene(
             _ => st!() = "not rendered (kind)",
         }
     }
+    canvas.set_clip_rect(ClippingRect::None);
     // Tamaños intrínsecos para hit-testing y GetProp
     for (n, w, h) in sizes {
         if let Some(o) = vm.scene.get_mut(&n) {
