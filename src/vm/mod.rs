@@ -1536,6 +1536,29 @@ impl Vm {
         }
         // El texto puede haber empezado en este frame
         self.update_plays();
+        // El idle del cuadro sondea @RClick/@LClick al volver el handler de ratón.
+        // Si el idle del inicio del frame no corrió porque había un evento, hay
+        // que dispararlo ahora, antes de borrar el flanco. Pista: port Android
+        // de livenyan; el idle del novel system lee esos flags.
+        if (self.mouse_left_click || self.mouse_right_click)
+            && self.queue.is_empty()
+            && self.frames.iter().all(|frame| frame.saved_state.is_none())
+        {
+            self.fire_message_idle();
+            if !self.queue.is_empty() {
+                self.dispatch_events();
+                self.yielded = false;
+                while self.script_can_step() && n < budget && !self.yielded {
+                    self.step();
+                    n += 1;
+                    if !self.queue.is_empty()
+                        && self.frames.iter().all(|frame| frame.saved_state.is_none())
+                    {
+                        self.dispatch_events();
+                    }
+                }
+            }
+        }
         self.mouse_left_click = false;
         self.mouse_right_click = false;
         self.key_clicks.clear();

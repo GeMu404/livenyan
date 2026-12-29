@@ -1706,6 +1706,23 @@ fn fixture_vm() -> Vm {
 }
 
 #[test]
+fn right_click_idle_runs_after_the_mouse_handler_returns() {
+    let mut vm = fixture_vm();
+    let mut props = HashMap::new();
+    props.insert(Prop::ONIDLE, Value::Str("idle-probe.lsb".into()));
+    props.insert(Prop::ONRBTNDOWN, Value::Str("rclick-probe.lsb".into()));
+    vm.scene.create("box", Kind::Message, props);
+    vm.mouse_right_click = true;
+    vm.fire("box", Prop::ONRBTNDOWN, vec![]);
+    vm.update(0.0, 32);
+    assert!(
+        vm.warned.iter().any(|key| key.contains("idle-probe.lsb")),
+        "idle must run while @RClick is still set: {:?}",
+        vm.warned
+    );
+}
+
+#[test]
 fn only_idle_handlers_return_without_yielding_the_frame() {
     let mut vm = fixture_vm();
     let script = vm.frames[0].script.clone();
