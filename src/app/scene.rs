@@ -380,7 +380,7 @@ pub(super) fn scene_images_ready(assets: &Assets, vm: &Vm, ordered_objects: &[Ob
         }
         if matches!(
             object.kind,
-            Kind::Image | Kind::Button | Kind::Tile | Kind::Slider
+            Kind::Image | Kind::Button | Kind::Tile | Kind::Slider | Kind::Particle
         ) && in_picture(object.int(Prop::PRIORITY, 0))
         {
             let mut sources = vec![object.str(Prop::SOURCE)];
@@ -1038,6 +1038,7 @@ pub(super) fn draw_scene(
                 Kind::Message | Kind::Edit | Kind::Memo | Kind::Caption => {
                     Color::RGB(100, 255, 120)
                 }
+                Kind::Particle => Color::RGB(180, 220, 255),
                 Kind::Box => Color::RGB(255, 90, 80),
                 Kind::Other(_) => Color::RGB(220, 220, 220),
             };
@@ -1872,6 +1873,50 @@ pub(super) fn draw_scene(
                     filter,
                     text_scale,
                 );
+            }
+            Kind::Particle => {
+                let src = o.str(Prop::SOURCE);
+                let Some(key) = image_for(tc, assets, vm, gfx, &src, filter) else {
+                    st!() = "particle source loading";
+                    continue;
+                };
+                let sprites = vm.particles_of(&o.name);
+                let mut drawn_n = 0;
+                for sprite in &sprites {
+                    let frame = vm.particle_frame(&o.name, sprite.age_ms);
+                    let fkey = format!("{key}#{frame}");
+                    let current = if frame > 0 && gfx.images.contains_key(&fkey) {
+                        fkey
+                    } else {
+                        key.clone()
+                    };
+                    let Some((texture, iw, ih)) = gfx.images.get_mut(&current) else {
+                        continue;
+                    };
+                    apply_texture_alpha(texture, alpha, additive);
+                    let dst = FRect::new(
+                        x as f32 + sprite.x as f32,
+                        y as f32 + sprite.y as f32,
+                        *iw as f32,
+                        *ih as f32,
+                    );
+                    if sprite.angle == 0.0 {
+                        let _ = canvas.copy(&*texture, None, dst);
+                    } else {
+                        let _ = canvas.copy_ex(
+                            &*texture,
+                            None,
+                            dst,
+                            sprite.angle,
+                            FPoint::new(*iw as f32 * 0.5, *ih as f32 * 0.5),
+                            false,
+                            false,
+                        );
+                    }
+                    drawn_n += 1;
+                }
+                st!() = "particle";
+                drawn[di].extra = format!("{drawn_n} particles");
             }
             Kind::Edit | Kind::Memo => {
                 st!() = draw_edit_text(

@@ -32,6 +32,7 @@ mod step_text;
 mod sysevent;
 mod text_hist;
 mod wipe;
+use crate::particle::{Emitter, Motion, STEP_MS, frame_at};
 use engine::*;
 
 use menu::{MenuItemKey, prevmenu_item_keys};
@@ -423,6 +424,7 @@ pub struct Vm {
     slider_drag: Option<String>,
     slider_focus: Option<String>,
     edit_cursors: HashMap<String, usize>,
+    particles: HashMap<String, Emitter>,
     video_generation: u64,
     pub stats: HashMap<&'static str, u64>,
     pub steps: u64,
@@ -836,6 +838,7 @@ impl Vm {
             slider_drag: None,
             slider_focus: None,
             edit_cursors: HashMap::new(),
+            particles: HashMap::new(),
             video_generation: 0,
             stats: HashMap::new(),
             steps: 0,
@@ -1291,6 +1294,172 @@ impl Vm {
         true
     }
 
+    fn start_particles(&mut self, name: &str, c: &Command) {
+        let mut emitter = Emitter::new(self.now, self.rng ^ name.len() as u64);
+        for (prop, expr) in c.props() {
+            if expr.is_empty() {
+                continue;
+            }
+            match *prop {
+                Prop::DELAY => emitter.delay = Some(expr.clone()),
+                Prop::APPEARX => emitter.appear_x = Some(expr.clone()),
+                Prop::APPEARY => emitter.appear_y = Some(expr.clone()),
+                _ => {}
+            }
+        }
+        let preroll = self
+            .scene
+            .get(name)
+            .map(|o| o.int(Prop::INDEX, 0).max(0) as f64)
+            .unwrap_or(0.0);
+        self.particles.insert(name.to_string(), emitter);
+        if preroll > 0.0 {
+            self.advance_particle(name, preroll);
+        }
+        if let Some(src) = self.scene.get(name).map(|o| o.str(Prop::SOURCE))
+            && let Some(resolved) = self.assets.data().resolve(&src, crate::assets::IMAGE_EXTS)
+        {
+            self.assets.request(&resolved);
+        }
+    }
+
+    fn particle_motion(&self, name: &str) -> Option<Motion> {
+        let object = self.scene.get(name)?;
+        Some(Motion {
+            kind: object.int(Prop::PARTMOTION, 0),
+            p1: object.get(Prop::PARAM).map(Value::as_f64).unwrap_or(1.0),
+            p2: object.get(Prop::PARAM2).map(Value::as_f64).unwrap_or(0.0),
+            p3: object.get(Prop::PARAM3).map(Value::as_f64).unwrap_or(0.0),
+            width: object.int(Prop::WIDTH, 0).max(0) as f64,
+            height: object.int(Prop::HEIGHT, 0).max(0) as f64,
+        })
+    }
+
+    fn particle_number(&mut self, parser: &Option<LiveParser>, fallback: f64) -> f64 {
+        match parser {
+            Some(expr) => eval(expr, self).as_f64(),
+            None => fallback,
+        }
+    }
+
+    fn advance_particle(&mut self, name: &str, dt: f64) {
+        let Some(motion) = self.particle_motion(name) else {
+            return;
+        };
+        let paused = self.scene.get(name).is_some_and(|o| {
+            o.get(Prop::PAUSED).is_some_and(Value::truthy)
+                || o.get(Prop::ANIPAUSED).is_some_and(Value::truthy)
+        });
+        if paused || dt <= 0.0 {
+            return;
+        }
+        let steps = (dt / STEP_MS).floor() as u32;
+        if steps == 0 {
+            return;
+        }
+        let delay_parser = self.particles.get(name).and_then(|e| e.delay.clone());
+        let ax = self.particles.get(name).and_then(|e| e.appear_x.clone());
+        let ay = self.particles.get(name).and_then(|e| e.appear_y.clone());
+        let fallback_delay = self
+            .scene
+            .get(name)
+            .map(|o| o.get(Prop::DELAY).map(Value::as_f64).unwrap_or(100.0))
+            .unwrap_or(100.0);
+        let fallback_x = self
+            .scene
+            .get(name)
+            .map(|o| o.get(Prop::APPEARX).map(Value::as_f64).unwrap_or(0.0))
+            .unwrap_or(0.0);
+        let fallback_y = self
+            .scene
+            .get(name)
+            .map(|o| o.get(Prop::APPEARY).map(Value::as_f64).unwrap_or(0.0))
+            .unwrap_or(0.0);
+        for _ in 0..steps {
+            let clock = self.particles.get(name).map(|e| e.last).unwrap_or(self.now);
+            let emit = self
+                .particles
+                .get(name)
+                .is_some_and(|e| clock >= e.next_emit)
+                && motion.kind != 0;
+            if emit {
+                // graphic.html: DELAY y APPEAR se vuelven a evaluar en cada emisión.
+                let delay = self.particle_number(&delay_parser, fallback_delay).max(2.0);
+                let x = self.particle_number(&ax, fallback_x);
+                let y = self.particle_number(&ay, fallback_y);
+                if let Some(emitter) = self.particles.get_mut(name) {
+                    emitter.emit(motion, x, y);
+                    emitter.next_emit = clock + delay;
+                }
+            }
+            if let Some(emitter) = self.particles.get_mut(name) {
+                emitter.advance(motion, 1);
+                emitter.last = clock + STEP_MS;
+            }
+        }
+    }
+
+    fn update_particles(&mut self) {
+        let names: Vec<String> = self.particles.keys().cloned().collect();
+        let mut expired = Vec::new();
+        for name in names {
+            if self.scene.get(&name).is_none() {
+                self.particles.remove(&name);
+                continue;
+            }
+            let last = self
+                .particles
+                .get(&name)
+                .map(|e| e.last)
+                .unwrap_or(self.now);
+            let dt = (self.now - last).max(0.0);
+            self.advance_particle(&name, dt);
+            if let Some(emitter) = self.particles.get_mut(&name)
+                && emitter.last < self.now
+            {
+                emitter.last = self.now;
+            }
+            let duration = self
+                .scene
+                .get(&name)
+                .map(|o| o.int(Prop::DURATION, 0))
+                .unwrap_or(0);
+            let born = self
+                .particles
+                .get(&name)
+                .map(|e| e.born)
+                .unwrap_or(self.now);
+            if duration > 0 && self.now - born >= duration as f64 {
+                expired.push(name);
+            }
+        }
+        for name in expired {
+            self.scrap_component(&name);
+        }
+    }
+
+    pub fn particles_of(&self, name: &str) -> Vec<crate::particle::Particle> {
+        self.particles
+            .get(name)
+            .map(|e| e.particles.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn particle_frame(&self, name: &str, age_ms: f64) -> usize {
+        let src = self
+            .scene
+            .get(name)
+            .map(|o| o.str(Prop::SOURCE))
+            .unwrap_or_default();
+        let Some(resolved) = self.assets.data().resolve(&src, crate::assets::IMAGE_EXTS) else {
+            return 0;
+        };
+        match self.assets.try_get(&resolved) {
+            Some(crate::assets::Asset::Image(image)) => frame_at(&image.delays, age_ms),
+            _ => 0,
+        }
+    }
+
     fn update_edit_caret(&mut self, name: &str) {
         if let Some(o) = self.scene.get(name) {
             let cursor = self.edit_cursors.get(name).copied().unwrap_or(0);
@@ -1605,6 +1774,7 @@ impl Vm {
         }
         self.update_timers();
         self.update_anims();
+        self.update_particles();
         self.update_cinemas();
         self.update_videos();
         self.fire_message_idle();
@@ -2213,6 +2383,7 @@ impl Vm {
         for o in objects {
             self.clocks.remove(&o.name);
             self.timers.remove(&o.name);
+            self.particles.remove(&o.name);
             self.prevmenus.remove(&o.name);
             self.forget_deleted_component(&o.name);
             self.scene.retain_deleted(o);

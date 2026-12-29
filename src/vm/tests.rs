@@ -1290,6 +1290,55 @@ fn editable_component_accepts_unicode_and_keyboard_editing() {
 }
 
 #[test]
+fn snow_particles_emit_and_fall() {
+    let mut vm = fixture_vm();
+    let int_expr = |n: i32| LiveParser {
+        entries: vec![crate::lsb::OpeData {
+            op: crate::lsb::op::TO,
+            name: String::new(),
+            func: None,
+            operands: vec![Param::Int(n)],
+        }],
+    };
+    let str_expr = |s: &str| LiveParser {
+        entries: vec![crate::lsb::OpeData {
+            op: crate::lsb::op::TO,
+            name: String::new(),
+            func: None,
+            operands: vec![Param::Str(s.into())],
+        }],
+    };
+    let cmd = Command {
+        kind: CmdType::ParticleNew as u8,
+        indent: 0,
+        mute: false,
+        not_update: false,
+        line_no: 1,
+        fields: vec![(
+            "components",
+            crate::lsb::Field::Props(vec![
+                (Prop::NAME, str_expr("snow")),
+                (Prop::WIDTH, int_expr(80)),
+                (Prop::HEIGHT, int_expr(60)),
+                (Prop::DELAY, int_expr(16)),
+                (Prop::APPEARX, int_expr(10)),
+                (Prop::APPEARY, int_expr(0)),
+                (Prop::PARTMOTION, int_expr(1)),
+                (Prop::PARAM, int_expr(2)),
+                (Prop::PARAM2, int_expr(0)),
+            ]),
+        )],
+    };
+    vm.now = 0.0;
+    vm.step_obj_new(CmdType::ParticleNew, &cmd);
+    vm.now = 40.0;
+    vm.update(40.0, 10);
+    let flakes = vm.particles_of("snow");
+    assert!(!flakes.is_empty());
+    assert!(flakes.iter().any(|flake| flake.y > 0.0));
+}
+
+#[test]
 fn memo_accepts_multiline_text_and_keeps_the_click() {
     let p = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/game.exe");
     let data = GameData::open(&p).unwrap();

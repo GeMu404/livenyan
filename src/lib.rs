@@ -17,6 +17,7 @@ pub mod log_dedup;
 pub mod lpm;
 pub mod lsb;
 pub mod midi;
+pub mod particle;
 pub mod rgba;
 pub mod save;
 pub mod scale_filter;

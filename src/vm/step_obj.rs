@@ -160,10 +160,7 @@ impl Vm {
         } else {
             self.timers.remove(&name);
         }
-        if matches!(
-            kind,
-            CmdType::ParticleNew | CmdType::FireNew | CmdType::WaveNew
-        ) {
+        if matches!(kind, CmdType::FireNew | CmdType::WaveNew) {
             self.warn(
                 &format!("unimpl:cmd {} (placeholder)", c.name()),
                 &format!("{} only creates a placeholder object", c.name()),
@@ -205,6 +202,9 @@ impl Vm {
         }
         if kind == CmdType::PrevMenuNew {
             self.load_prevmenu(&name, &src);
+        }
+        if kind == CmdType::ParticleNew {
+            self.start_particles(&name, c);
         }
         if let Some(movie) = movie {
             self.start_lcm_movie(&name, movie);

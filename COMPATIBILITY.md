@@ -98,7 +98,7 @@ Ids: `src/lsb/names.rs`. Parse: `src/lsb/mod.rs`.
 | 29 | CallHist | `ok` | Volcar historial | | |
 | 30 | Button | `ok` | Botón | | |
 | 31–35 | While* / Break / Continue | `ok` | Bucles | WhileInit/WhileLoop siguen en el mismo frame; el presupuesto corta | Pista: port Android / livemaker_player COMP-SAVEFLOW-01 |
-| 36–37 | ParticleNew / FireNew | `placeholder` | FX | Solo objeto | |
+| 36–37 | ParticleNew / FireNew | `partial` / `placeholder` | FX | Particle: modos `PM_*` y params de `graphic.html`. El paso de 60 Hz y las curvas son **interpretación livenyan**. Los enteros `PM_*` 0–4: **no confirmado**. SOURCE `.lmt` todavía no anima cada partícula. Fire sigue en objeto vacío | `graphic.html` |
 | 38–39 | GameSave / GameLoad | `ok` | Save slots | Snapshot de globals (con arrays), escena, cabinets, pila y grupos `PushVar`. Tras cargar se reanuda en la línea siguiente al `GameSave`; si `Page` no está vacío se llama esa página (`file.html` ロード後コール先). Slots `NySave103`/`NySave104` siguen cargando; `NySave105` guarda el `CmdType` de cada objeto. `NySave103` no tiene PC: el salto legado a `Page` se conserva | `file.html` 現在の状態 |
 | 40 | PCReset | `ok` | PC → Page; AllClear = stack | `step_pc_reset` | **fuente primaria** `sequence.html`「PCリセット」 |
 | 41 | Reset | `ok` / `no confirmado` | Wipe escena + vars (≠ status) + stack → Page | `step_reset`; status = scope 3. Conserva el búfer `PushVar` (manual calla; pista livemaker_player) | **fuente primaria** `sequence.html`「リセット」 |
@@ -177,7 +177,7 @@ Diseño estable: **no** son bugs ni “hasta que haya 1:1”.
 | W1 | *(cerrado → I6/I7)* | — | — | — |
 | W2 | *(cerrado → I12)* | — | — | — |
 | W3 | Cinema sin LCM | Placeholder ms | **temporal** | LCM + duración real |
-| W4 | Particle/Fire/Wave | Empty obj | **interpretación** no-op FX | Opcional: FX real |
+| W4 | Fire/Wave | Empty obj | **interpretación** no-op FX | Opcional: FX real. Particle ya emite |
 | W5 | SAVESCREEN | GaleX on-demand | `ok` / **interpretación** | Readback **solo** si hay pedido; TRUE diferido hasta render; encode zlib en CPU |
 | W5b | COPYFILE | mem:/save:/host | `ok` | calc.html; VFS `mem_files` + blob en `save.dat` |
 | W6 | SETWALLPAPER / tag | `false` / ignore + warn | interpretación “no wallpaper host” | Opcional API DE |
