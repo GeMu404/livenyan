@@ -115,7 +115,7 @@ Ids: `src/lsb/names.rs`. Parse: `src/lsb/mod.rs`.
 | 56 | PrevMenuNew | `ok` | PrevMenu .lpm | | |
 | 57 | PropMotion | `ok` | Animar prop numérica | | |
 | 58 | FormatHist | `ok` | Formato historial | | |
-| 59–60 | SaveCabinet / LoadCabinet | `ok` | Guardar/restaurar objs | | |
+| 59–60 | SaveCabinet / LoadCabinet | `ok` | Guardar/restaurar objs de 裏 | Solo componentes de 裏; el mismo nombre reutiliza el cabinet; LoadCabinet vuelve a 裏 | `object.html` |
 | 61–63 | IFDEF / IFNDEF / ENDIF | `noop` | Preprocesador chart | No-op si aparecen en LSB | Runtime **no confirmado** |
 
 ---

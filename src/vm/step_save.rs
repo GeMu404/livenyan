@@ -4,7 +4,8 @@ use crate::lsb::names::Prop;
 use crate::lsb::{CmdType, Command};
 
 impl Vm {
-    /// SaveCabinet / LoadCabinet: guarda o restaura objetos de la escena.
+    /// SaveCabinet / LoadCabinet: mueve componentes de 裏 al cabinet y de vuelta.
+    /// `object.html`: solo 裏; el mismo nombre reutiliza el cabinet; LoadCabinet vuelve a 裏.
     pub(crate) fn step_cabinet(&mut self, kind: CmdType, c: &Command) -> String {
         let props = self.props_of(c);
         let cab = props
@@ -20,37 +21,49 @@ impl Vm {
             .filter(|s| !s.is_empty())
             .collect();
         if kind == CmdType::SaveCabinet {
-            // Act=false: guarda los indicados; Act=true: todos menos los indicados
+            // Act=false: los de 裏 nombrados; Act=true: 裏 menos los nombrados.
+            let back = self.scene.back_names();
             let sel: Vec<String> = if act {
-                self.scene
-                    .names()
-                    .into_iter()
-                    .filter(|n| !targets.contains(n))
-                    .collect()
+                back.into_iter().filter(|n| !targets.contains(n)).collect()
             } else {
-                targets.clone()
+                targets
+                    .into_iter()
+                    .filter(|n| self.scene.on_back(n))
+                    .collect()
             };
-            let mut saved = vec![];
+            let mut saved = self.cabinets.remove(&cab).unwrap_or_default();
+            let before = saved.len();
             for n in &sel {
                 let mut all = vec![n.clone()];
                 all.extend(self.scene.children(n, true));
                 for k in all {
+                    if saved.iter().any(|o| o.name == k) {
+                        continue;
+                    }
                     if let Some(o) = self.scene.take(&k) {
                         saved.push(o);
                     }
                 }
             }
-            let detail = format!("{cab:?} saved {}", saved.len());
-            self.cabinets.insert(cab, saved);
+            let added = saved.len() - before;
+            let detail = format!("{cab:?} saved {added}");
+            if !saved.is_empty() {
+                self.cabinets.insert(cab, saved);
+            }
             detail
         } else {
             let objs = self.cabinets.remove(&cab).unwrap_or_default();
             let mut keep = vec![];
             let mut n = 0;
             for o in objs {
-                let want = targets.is_empty() || targets.contains(&o.name) != act;
+                // Act=false: los nombrados; Act=true: todos menos los nombrados.
+                // Vacío + Act=true: todos (`object.html`).
+                let named = targets.contains(&o.name);
+                let want = if act { !named } else { named };
                 if want {
+                    let name = o.name.clone();
                     self.scene.put(o);
+                    self.scene.mark_back(&name);
                     n += 1;
                 } else {
                     keep.push(o);

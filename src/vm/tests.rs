@@ -287,6 +287,86 @@ fn backsurface_stays_hidden_until_flip() {
     assert!(vm.scene.on_back("gallery"));
 }
 
+fn cabinet_command(kind: CmdType, name: &str, act: bool, targets: &[&str]) -> Command {
+    cmd(
+        kind,
+        vec![
+            (
+                "components",
+                crate::lsb::Field::Props(vec![(Prop::NAME, literal(Param::Str(name.into())))]),
+            ),
+            (
+                "Act",
+                crate::lsb::Field::Expr(literal(Param::Int(i32::from(act)))),
+            ),
+            (
+                "Targets",
+                crate::lsb::Field::Exprs(
+                    targets
+                        .iter()
+                        .map(|target| literal(Param::Str((*target).into())))
+                        .collect(),
+                ),
+            ),
+        ],
+    )
+}
+
+#[test]
+fn save_cabinet_moves_only_back_surface_objects() {
+    let mut vm = fixture_vm();
+    vm.scene.create("front", Kind::Image, HashMap::new());
+    let mut back = HashMap::new();
+    back.insert(Prop::PARENT, Value::Str(BACKSURFACE.into()));
+    vm.scene.create("gallery", Kind::Image, back);
+    vm.step_cabinet(
+        CmdType::SaveCabinet,
+        &cabinet_command(CmdType::SaveCabinet, "vault", true, &[]),
+    );
+    assert!(vm.scene.get("front").is_some());
+    assert!(vm.scene.get("gallery").is_none());
+    assert!(
+        vm.cabinets
+            .get("vault")
+            .is_some_and(|objs| objs.iter().any(|o| o.name == "gallery"))
+    );
+
+    vm.step_cabinet(
+        CmdType::LoadCabinet,
+        &cabinet_command(CmdType::LoadCabinet, "vault", true, &[]),
+    );
+    assert!(vm.scene.get("gallery").is_some());
+    assert!(vm.scene.on_back("gallery"));
+    assert!(!vm.cabinets.contains_key("vault"));
+}
+
+#[test]
+fn save_cabinet_reuses_the_named_cabinet() {
+    let mut vm = fixture_vm();
+    let mut first = HashMap::new();
+    first.insert(Prop::PARENT, Value::Str(BACKSURFACE.into()));
+    vm.scene.create("one", Kind::Image, first);
+    vm.step_cabinet(
+        CmdType::SaveCabinet,
+        &cabinet_command(CmdType::SaveCabinet, "vault", false, &["one"]),
+    );
+    let mut second = HashMap::new();
+    second.insert(Prop::PARENT, Value::Str(BACKSURFACE.into()));
+    vm.scene.create("two", Kind::Image, second);
+    vm.step_cabinet(
+        CmdType::SaveCabinet,
+        &cabinet_command(CmdType::SaveCabinet, "vault", false, &["two"]),
+    );
+    let names: Vec<_> = vm
+        .cabinets
+        .get("vault")
+        .unwrap()
+        .iter()
+        .map(|o| o.name.as_str())
+        .collect();
+    assert_eq!(names, ["one", "two"]);
+}
+
 #[test]
 fn empty_stay_swaps_front_and_back_and_keeps_the_message() {
     let mut vm = fixture_vm();
