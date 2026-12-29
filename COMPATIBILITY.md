@@ -217,6 +217,7 @@ Diseño estable: **no** son bugs ni “hasta que haya 1:1”.
 | LISTSAVECAPTION | `ok` | Títulos y números de slots con caption; devuelve el recuento (`calc.html`) |
 | CREATEOBJECT / DELETEOBJECT | `ok` / `no confirmado` | Crea/borra el componente. `LT_BOX` = 2 por índice NativeKinds (pista livemaker_player) |
 | LISTCOMPO | `ok` / `no confirmado` | Tipo (`LT_NONE` = todas), padre (`""` = 表, `BACKSURFACE` = 裏, omitido/`ALL` = todos), recursivo omitido = FALSE (`calc.html`). Sin coincidencias: array vacío (el runtime que deja una celda vacía es pista livemaker_player). Los números `LT_*` siguen el índice NativeKinds |
+| `@MouseX` / `@MouseY` | `ok` | Enteros del cursor; se pueden escribir (`calc.html`). El valor escrito no mueve el ratón del host: **interpretación livenyan** |
 | SELECT* / EXTRACTFILE / IME / ALERT | `noop` | Sin UI de host: FALSE + warn |
 | STRINGTOARRAY | `ok` | Parte por salto o separador; vacío → una celda (`calc.html`) |
 | SETARRAY / GETARRAYSIZE | `ok` | SetArray fija tamaños, también 2D. GetArraySize sin dim = celdas; dim 0 = último índice (`calc.html`) |

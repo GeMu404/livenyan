@@ -953,6 +953,14 @@ impl Vm {
             }
             return;
         }
+        if name == "@MouseX" {
+            self.mouse.0 = v.as_int() as f64;
+            return;
+        }
+        if name == "@MouseY" {
+            self.mouse.1 = v.as_int() as f64;
+            return;
+        }
         if name == "@ActiveCompo" {
             self.active_component = v.as_str();
             if let Some(edit) = self.scene.get(&self.active_component) {
@@ -2275,6 +2283,9 @@ impl Vm {
             "@WheelDown" => Value::Bool(self.wheel_down),
             "@SelStr" => self.selected_string.clone(),
             "@ActiveCompo" => Value::Str(self.active_component.clone()),
+            // calc.html: coordenadas enteras del cursor; se pueden escribir.
+            "@MouseX" => Value::Int(self.mouse.0 as i64),
+            "@MouseY" => Value::Int(self.mouse.1 as i64),
             "@LClick" => Value::Bool(self.mouse_left_click),
             "@RClick" => Value::Bool(self.mouse_right_click),
             "@LPush" => Value::Bool(self.mouse_left),

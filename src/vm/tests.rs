@@ -2584,6 +2584,19 @@ fn mouse_and_key_edges_are_system_variables() {
 }
 
 #[test]
+fn mouse_xy_are_readable_and_writable_system_variables() {
+    let mut vm = fixture_vm();
+    vm.mouse_move(12.4, 34.6);
+    // calc.html: @MouseX/@MouseY enteros; escritura permitida.
+    assert_eq!(vm.system_var("@MouseX"), Some(Value::Int(12)));
+    assert_eq!(vm.system_var("@MouseY"), Some(Value::Int(34)));
+    vm.assign("@MouseX", Value::Int(80));
+    vm.assign("@MouseY", Value::Int(90));
+    assert_eq!(vm.system_var("@MouseX"), Some(Value::Int(80)));
+    assert_eq!(vm.system_var("@MouseY"), Some(Value::Int(90)));
+}
+
+#[test]
 fn already_read_text_reports_one_on_play_start() {
     let mut vm = fixture_vm();
     vm.scene.create(
