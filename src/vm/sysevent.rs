@@ -433,7 +433,7 @@ impl Vm {
                         to: target_alpha as f64,
                         start: self.now,
                         dur: time,
-                        soft: false,
+                        ease: crate::scene::MotionEase::Linear,
                     });
                 }
                 if let Some(movie) = movie {

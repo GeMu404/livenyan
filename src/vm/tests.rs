@@ -2630,6 +2630,36 @@ fn mouse_and_key_edges_are_system_variables() {
 }
 
 #[test]
+fn prop_motion_inc_accelerates_with_a_quadratic_curve() {
+    let mut vm = fixture_vm();
+    vm.scene.create(
+        "box",
+        Kind::Box,
+        HashMap::from([(Prop::LEFT, Value::Int(0))]),
+    );
+    vm.now = 0.0;
+    vm.step_prop_motion(&cmd(
+        CmdType::PropMotion,
+        vec![
+            (
+                "ObjName",
+                crate::lsb::Field::Expr(literal(Param::Str("box".into()))),
+            ),
+            (
+                "ObjProp",
+                crate::lsb::Field::Expr(literal(Param::Str("PR_LEFT".into()))),
+            ),
+            ("Value", crate::lsb::Field::Expr(literal(Param::Int(100)))),
+            ("Time", crate::lsb::Field::Expr(literal(Param::Int(100)))),
+            ("MoveType", crate::lsb::Field::Expr(literal(Param::Int(1)))),
+        ],
+    ));
+    vm.scene.update(50.0);
+    // MT_INC: a mitad de tiempo la curva t² va por 25, no por 50.
+    assert_eq!(vm.scene.get("box").unwrap().int(Prop::LEFT, -1), 25);
+}
+
+#[test]
 fn mouse_xy_are_readable_and_writable_system_variables() {
     let mut vm = fixture_vm();
     vm.mouse_move(12.4, 34.6);

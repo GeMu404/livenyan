@@ -364,8 +364,32 @@ pub struct Motion {
     pub to: f64,
     pub start: f64,
     pub dur: f64,
-    /// Entrada: smoothstep. La lineal sale de negro de golpe.
-    pub soft: bool,
+    pub ease: MotionEase,
+}
+
+/// Curva de una interpolación de propiedad.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MotionEase {
+    /// Lineal (`MT_NORMAL`).
+    Linear,
+    /// Smoothstep. La lineal de un fundido de entrada sale de negro de golpe.
+    Soft,
+    /// `MT_INC`: acelera. La curva cuadrática es **interpretación livenyan**;
+    /// `object.html` solo dice 加速.
+    Accel,
+    /// `MT_DEC`: desacelera. Misma etiqueta que `Accel`.
+    Decel,
+}
+
+impl MotionEase {
+    fn apply(self, t: f64) -> f64 {
+        match self {
+            Self::Linear => t,
+            Self::Soft => t * t * (3.0 - 2.0 * t),
+            Self::Accel => t * t,
+            Self::Decel => 1.0 - (1.0 - t) * (1.0 - t),
+        }
+    }
 }
 
 #[allow(clippy::large_enum_variant)] // Gone es transitorio; boxear Live añadiría una indirección a cada acceso
@@ -960,7 +984,7 @@ impl Scene {
         self.motions.push(m);
     }
 
-    /// Avanza las animaciones de propiedades (interpolación lineal).
+    /// Avanza las animaciones de propiedades.
     pub fn update(&mut self, now: f64) {
         let mut done = vec![];
         for (i, m) in self.motions.iter().enumerate() {
@@ -972,7 +996,7 @@ impl Scene {
             } else {
                 ((now - m.start) / m.dur).clamp(0.0, 1.0)
             };
-            let t = if m.soft { t * t * (3.0 - 2.0 * t) } else { t };
+            let t = m.ease.apply(t);
             let v = m.from + (m.to - m.from) * t;
             if let Some(Slot::Live(o)) = self.slots.get_mut(&m.obj) {
                 o.props.insert(m.prop, Value::Int(v.round() as i64));

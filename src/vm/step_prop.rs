@@ -3,7 +3,7 @@ use crate::assets::IMAGE_EXTS;
 use crate::lsb::expr::Value;
 use crate::lsb::names::Prop;
 use crate::lsb::{CmdType, Command, Lsb};
-use crate::scene::{Kind, Motion, prop_of};
+use crate::scene::{Kind, Motion, MotionEase, prop_of};
 
 impl Vm {
     /// SetProp: asigna una propiedad de objeto (o de la capa raíz).
@@ -132,6 +132,13 @@ impl Vm {
         let pv = self.eval(c.expr("ObjProp"));
         let to = self.eval(c.expr("Value")).as_f64();
         let dur = self.eval(c.expr("Time")).as_f64();
+        // object.html: MT_NORMAL 一定, MT_INC 加速, MT_DEC 減速.
+        // Los enteros 0/1/2 son pista del compilador → **no confirmado**.
+        let ease = match self.eval(c.expr("MoveType")).as_int() {
+            1 => MotionEase::Accel,
+            2 => MotionEase::Decel,
+            _ => MotionEase::Linear,
+        };
         if let Some(p) = prop_of(&pv) {
             let from = self
                 .scene
@@ -149,7 +156,7 @@ impl Vm {
                 to,
                 start: self.now,
                 dur,
-                soft: false,
+                ease,
             });
             detail
         } else {

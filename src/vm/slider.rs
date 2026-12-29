@@ -324,7 +324,7 @@ mod tests {
             to: 40.0,
             start: 0.0,
             dur: 100.0,
-            soft: false,
+            ease: crate::scene::MotionEase::Linear,
         });
         vm.scene.update(50.0);
         assert!(vm.focus_edit_at(210.0, 25.0));

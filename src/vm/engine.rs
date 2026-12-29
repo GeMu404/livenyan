@@ -597,6 +597,10 @@ fn named_const(name: &str) -> Option<Value> {
         "LT_PREVMENU" => 25,
         "LT_PROPMOTION" => 26,
         "LT_CABINET" => 27,
+        // object.html nombra MT_*; 0/1/2 es pista del compilador → **no confirmado**.
+        "MT_NORMAL" => 0,
+        "MT_INC" => 1,
+        "MT_DEC" => 2,
         _ => return None,
     }))
 }
