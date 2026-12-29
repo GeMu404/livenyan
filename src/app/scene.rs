@@ -1287,8 +1287,12 @@ pub(super) fn draw_scene(
                 if crossfade_active {
                     active_crossfade_pairs.insert(crossfade_key.clone());
                 }
-                let (brightness_rgb, brightness_white) =
-                    crate::scene::brightness_draw(o.int(Prop::BRIGHTNESS, 0));
+                let brightness = if motion_ignores_host_alpha(&o.str(Prop::SOURCE)) {
+                    0
+                } else {
+                    o.int(Prop::BRIGHTNESS, 0)
+                };
+                let (brightness_rgb, brightness_white) = crate::scene::brightness_draw(brightness);
                 if let Some((texture, _, _)) = gfx.images.get_mut(&current_key) {
                     texture.set_color_mod(brightness_rgb, brightness_rgb, brightness_rgb);
                     if crossfade_safe {

@@ -882,18 +882,21 @@ impl Scene {
     /// `width`/`height` son el tamaño sin zoom (la prop, o el intrínseco).
     pub fn placed_rect(&self, o: &Obj, width: f64, height: f64) -> (f64, f64, f64, f64) {
         let (mut x, mut y) = self.abs_pos(o);
-        let (zx, zy) = o.zoom_xy();
-        if o.get(Prop::POSZOOMED).is_some_and(Value::truthy) {
+        // graphic.html / interface.html / text.html: SOURCE `.lmt` ignora
+        // zoom, centro y coordenadas de zoom del host.
+        let motion = o.str(Prop::SOURCE).to_ascii_lowercase().ends_with(".lmt");
+        let (zx, zy) = if motion { (1.0, 1.0) } else { o.zoom_xy() };
+        if !motion && o.get(Prop::POSZOOMED).is_some_and(Value::truthy) {
             x *= zx;
             y *= zy;
         }
         let (w, h) = (width * zx, height * zy);
-        (
-            x - o.int(Prop::OFFSETX, 0) as f64 * zx,
-            y - o.int(Prop::OFFSETY, 0) as f64 * zy,
-            w,
-            h,
-        )
+        let (ox, oy) = if motion {
+            (0, 0)
+        } else {
+            (o.int(Prop::OFFSETX, 0), o.int(Prop::OFFSETY, 0))
+        };
+        (x - ox as f64 * zx, y - oy as f64 * zy, w, h)
     }
 
     /// Posición absoluta sumando las de los padres.
@@ -1174,6 +1177,19 @@ mod tests {
         let (x, y, w, h) = scene.placed_rect(&half, 100.0, 60.0);
         assert!((x - 125.0).abs() < 1e-9 && (y - 65.0).abs() < 1e-9);
         assert!((w - 50.0).abs() < 1e-9 && (h - 30.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn motion_source_ignores_host_zoom_and_offset() {
+        let scene = Scene::default();
+        let mut object = thumb(128);
+        object
+            .props
+            .insert(Prop::SOURCE, Value::Str("accion.lmt".into()));
+        // graphic.html: SOURCE de moción ignora zoom y coordenadas de zoom.
+        let (x, y, w, h) = scene.placed_rect(&object, 100.0, 60.0);
+        assert!((x - 150.0).abs() < 1e-9 && (y - 80.0).abs() < 1e-9);
+        assert!((w - 100.0).abs() < 1e-9 && (h - 60.0).abs() < 1e-9);
     }
 
     #[test]
