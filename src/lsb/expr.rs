@@ -375,6 +375,18 @@ fn array_dims(value: &Value) -> Vec<usize> {
     dims
 }
 
+/// Tope de celdas de SetArray. Cada dimensión ya iba a 1e6; el producto no.
+/// **interpretación livenyan**: el manual no fija un máximo.
+const ARRAY_CELL_LIMIT: usize = 1_000_000;
+const ARRAY_DIM_LIMIT: usize = 32;
+
+fn array_product(sizes: &[usize]) -> Option<usize> {
+    if sizes.len() > ARRAY_DIM_LIMIT {
+        return None;
+    }
+    sizes.iter().try_fold(1usize, |n, &s| n.checked_mul(s))
+}
+
 fn resize_array(old: &Value, sizes: &[usize]) -> Value {
     if sizes.is_empty() {
         return Value::Array(vec![]);
@@ -837,8 +849,16 @@ fn call_func(f: u8, a: &[Value], raw: &[Param], env: &mut dyn Env) -> Value {
                 .skip(1)
                 .map(|v| v.as_int().clamp(0, 1_000_000) as usize)
                 .collect();
-            let current = env.get_var(name);
-            env.set_var(name, resize_array(&current, &sizes));
+            match array_product(&sizes) {
+                Some(n) if n <= ARRAY_CELL_LIMIT => {
+                    let current = env.get_var(name);
+                    env.set_var(name, resize_array(&current, &sizes));
+                }
+                _ => env.warn_once(
+                    "setarray:limit",
+                    "SetArray: product of dimensions exceeds 1000000 cells",
+                ),
+            }
             Value::Empty
         }
         Func::ADDARRAY
@@ -1373,6 +1393,22 @@ mod tests {
         assert_eq!(eval(&read, &mut env), Value::Int(7));
         eval(&set, &mut env);
         assert_eq!(eval(&read, &mut env), Value::Int(7));
+    }
+
+    #[test]
+    fn set_array_refuses_a_product_over_the_cell_limit() {
+        let mut env = E(HashMap::new());
+        env.0.insert("n".into(), Value::Int(3));
+        let set = LiveParser {
+            entries: vec![od(
+                op::FUNC,
+                "____arg",
+                Some(Func::SETARRAY),
+                vec![Param::Var("n".into()), Param::Int(1_000_000), Param::Int(2)],
+            )],
+        };
+        eval(&set, &mut env);
+        assert_eq!(env.0["n"], Value::Int(3));
     }
 
     #[test]
