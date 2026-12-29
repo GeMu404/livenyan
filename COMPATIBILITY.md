@@ -99,7 +99,7 @@ Ids: `src/lsb/names.rs`. Parse: `src/lsb/mod.rs`.
 | 30 | Button | `ok` | Botón | | |
 | 31–35 | While* / Break / Continue | `ok` | Bucles | WhileInit/WhileLoop siguen en el mismo frame; el presupuesto corta | Pista: port Android / livemaker_player COMP-SAVEFLOW-01 |
 | 36–37 | ParticleNew / FireNew | `placeholder` | FX | Solo objeto | |
-| 38–39 | GameSave / GameLoad | `ok` / `partial` | Save slots | Globals + page/label | No snapshot escena completo |
+| 38–39 | GameSave / GameLoad | `ok` | Save slots | Snapshot de globals (con arrays), escena, cabinets y pila. Slots `NySave103` siguen cargando | `file.html` 現在の状態 |
 | 40 | PCReset | `ok` | PC → Page; AllClear = stack | `step_pc_reset` | **fuente primaria** `sequence.html`「PCリセット」 |
 | 41 | Reset | `ok` | Wipe escena + vars (≠ status) + stack → Page | `step_reset`; status = scope 3 | **fuente primaria** `sequence.html`「リセット」 |
 | 42 | Sound | `ok` | Audio canal | Cada canal conserva su volumen; `PR_VOLUME` 0–1000 y `PR_PAN`/`BALANCE` −10000–10000 (`media.html`). Curva de pan lineal: **no confirmado** | SDL3 |
@@ -246,7 +246,7 @@ Cruce de este índice y de [`LIVEMAKER-INTERFACE-REFERENCE.md`](LIVEMAKER-INTERF
 | H2 | `Wait` 0 tiene un edge distinto (**no confirmado**) | `step_wait` | Cambia el frame de espera o el salto de la condición |
 | H3 | `SetProp VISIBLE=1` desarchiva el objeto y su descendencia, sin Flip de entrada. **Experimento** en un juego LiveNovel, MESOFF/FACE → 再生中 | Archivo en ese Flip | No copiarlo a otro objeto que escriba `VISIBLE` hasta repetir el caso |
 | H4 | Cinema sin LCM usa milisegundos fijos (**temporal**, W3) | Duración del placeholder | Con LCM usable, el clip y el tiempo sustituyen el placeholder |
-| H5 | `GameSave` guarda globals + page/label, no la escena | Qué restaura `GameLoad` | Un snapshot devolvería los objetos |
+| H5 | *(cerrado)* `GameSave` guarda escena, cabinets, pila y globals (`file.html`) | `GameLoad` restaura ese snapshot | Un slot `NySave103` sigue sin escena |
 | H6 | `IFDEF` / `IFNDEF` / `ENDIF` en el LSB son no-op (**no confirmado**, W7) | Esas ramas se ejecutan | Si el runtime los honra, la rama cortada deja de correr |
 | H7 | `CREATECG` / `CHANGECG` / `DELETECG`: subset de args; el resto **sin verificar** | Color, alineación y lo no leído | Esos args pasarían a pintar o colocar el CG |
 | H8 | Orden de args de `TEXTSPD` **no confirmado** | Qué número es TIME y cuál ABSOLUTE | El ritmo cambia si el orden está cruzado. La curva 60 cps / ×3 es I8 y se queda |

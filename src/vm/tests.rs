@@ -341,6 +341,47 @@ fn save_cabinet_moves_only_back_surface_objects() {
 }
 
 #[test]
+fn game_save_restores_scene_objects_and_array_globals() {
+    let mut vm = fixture_vm();
+    let temp = std::env::temp_dir().join("livenyan_gamesave_snapshot");
+    let _ = std::fs::remove_dir_all(&temp);
+    std::fs::create_dir_all(&temp).unwrap();
+    vm.save_dir = temp.clone();
+    vm.scene.create("hero", Kind::Image, HashMap::new());
+    vm.globals.insert(
+        "bag".into(),
+        Value::Array(vec![Value::Int(1), Value::Int(2)]),
+    );
+    vm.step_game_save(&cmd(
+        CmdType::GameSave,
+        vec![
+            ("No", crate::lsb::Field::Expr(literal(Param::Int(0)))),
+            (
+                "Caption",
+                crate::lsb::Field::Expr(literal(Param::Str("slot".into()))),
+            ),
+        ],
+    ));
+    vm.scene.clear();
+    vm.globals.clear();
+    assert!(vm.scene.get("hero").is_none());
+    let mut detail = String::new();
+    assert!(vm.step_game_load(
+        &cmd(
+            CmdType::GameLoad,
+            vec![("No", crate::lsb::Field::Expr(literal(Param::Int(0))))],
+        ),
+        &mut detail,
+    ));
+    assert!(vm.scene.get("hero").is_some());
+    assert_eq!(
+        vm.globals.get("bag"),
+        Some(&Value::Array(vec![Value::Int(1), Value::Int(2)]))
+    );
+    let _ = std::fs::remove_dir_all(&temp);
+}
+
+#[test]
 fn save_cabinet_reuses_the_named_cabinet() {
     let mut vm = fixture_vm();
     let mut first = HashMap::new();

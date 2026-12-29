@@ -13,6 +13,7 @@ use crate::lsb::expr::Value;
 use crate::util::{cp932, to_cp932};
 
 const SAVE_MAGIC: &[u8] = b"NySave103\x00";
+const SAVE_MAGIC_104: &[u8] = b"NySave104\x00";
 
 /// Entrada deserializada de un slot de guardado.
 #[derive(Debug, Clone)]
@@ -21,6 +22,48 @@ pub struct SaveSlot {
     pub page: String,
     pub label: u32,
     pub globals: HashMap<String, Value>,
+    pub snapshot: Option<GameSnapshot>,
+}
+
+/// Estado de partida: escena, cabinets, pila y globals con arrays.
+/// `file.html`: ゲームセーブ guarda 現在の状態.
+#[derive(Debug, Clone, Default)]
+pub struct GameSnapshot {
+    pub globals: HashMap<String, Value>,
+    pub global_scopes: HashMap<String, u32>,
+    pub objects: Vec<SavedObject>,
+    pub cabinets: HashMap<String, Vec<SavedObject>>,
+    pub frames: Vec<SavedFrame>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SavedObject {
+    pub name: String,
+    pub kind: u8,
+    pub kind_other: u8,
+    pub seq: u64,
+    pub props: HashMap<u8, Value>,
+    pub text: Vec<SavedText>,
+    pub shown: usize,
+    pub frame: usize,
+    pub archived: bool,
+    pub born: u64,
+}
+
+#[derive(Debug, Clone)]
+pub enum SavedText {
+    Char(String),
+    Newline,
+    Image { source: String, align: u8 },
+}
+
+#[derive(Debug, Clone)]
+pub struct SavedFrame {
+    pub script: String,
+    pub pc: u32,
+    pub locals: HashMap<String, Value>,
+    pub result_var: String,
+    pub params: Vec<Value>,
 }
 
 /// Ruta canónica a `save.dat` (busca en el directorio del juego o en data_dir).
@@ -191,7 +234,11 @@ pub fn decode_status_variables(data: &[u8]) -> io::Result<HashMap<String, Value>
 /// Codifica el contenido completo de una entrada `GAMESAVEDATA<slot>`.
 pub fn encode_game_save_slot(slot: &SaveSlot) -> Vec<u8> {
     let mut out = Vec::new();
-    out.extend_from_slice(SAVE_MAGIC);
+    if slot.snapshot.is_some() {
+        out.extend_from_slice(SAVE_MAGIC_104);
+    } else {
+        out.extend_from_slice(SAVE_MAGIC);
+    }
 
     // Caption en UTF-8 para soportar tildes, japonés y caracteres de cualquier idioma
     let cap_bytes = slot.caption.as_bytes();
@@ -208,13 +255,24 @@ pub fn encode_game_save_slot(slot: &SaveSlot) -> Vec<u8> {
     out.extend_from_slice(&(vars_bytes.len() as u32).to_le_bytes());
     out.extend_from_slice(&vars_bytes);
 
+    if let Some(snapshot) = &slot.snapshot {
+        let snap = encode_snapshot(snapshot);
+        out.extend_from_slice(&(snap.len() as u32).to_le_bytes());
+        out.extend_from_slice(&snap);
+    }
+
     out
 }
 
 /// Decodifica una entrada `GAMESAVEDATA<slot>`.
 pub fn decode_game_save_slot(data: &[u8]) -> io::Result<SaveSlot> {
-    if data.starts_with(SAVE_MAGIC) {
-        let mut pos = SAVE_MAGIC.len();
+    let magic_104 = data.starts_with(SAVE_MAGIC_104);
+    if data.starts_with(SAVE_MAGIC) || magic_104 {
+        let mut pos = if magic_104 {
+            SAVE_MAGIC_104.len()
+        } else {
+            SAVE_MAGIC.len()
+        };
         if pos + 4 > data.len() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -236,13 +294,29 @@ pub fn decode_game_save_slot(data: &[u8]) -> io::Result<SaveSlot> {
 
         let vars_len = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
         pos += 4;
-        let globals = decode_status_variables(&data[pos..pos + vars_len])?;
+        let mut globals = decode_status_variables(&data[pos..pos + vars_len])?;
+        pos += vars_len;
+        let snapshot = if magic_104 && pos + 4 <= data.len() {
+            let snap_len = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
+            pos += 4;
+            if pos + snap_len <= data.len() {
+                decode_snapshot(&data[pos..pos + snap_len]).ok()
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(snap) = &snapshot {
+            globals = snap.globals.clone();
+        }
 
         Ok(SaveSlot {
             caption,
             page,
             label,
             globals,
+            snapshot,
         })
     } else {
         // Compatibilidad con save original de LiveMaker si empieza con Status103 o estructura clásica
@@ -252,6 +326,7 @@ pub fn decode_game_save_slot(data: &[u8]) -> io::Result<SaveSlot> {
             page: String::new(),
             label: 0,
             globals,
+            snapshot: None,
         })
     }
 }
@@ -285,6 +360,7 @@ pub fn save_game(
     label: u32,
     caption: &str,
     globals: &HashMap<String, Value>,
+    snapshot: Option<GameSnapshot>,
 ) -> io::Result<()> {
     let save_path = save_file_path(game_dir);
     let mut all_entries = read_all_save_entries(&save_path).unwrap_or_default();
@@ -294,6 +370,7 @@ pub fn save_game(
         page: page.to_string(),
         label,
         globals: globals.clone(),
+        snapshot,
     };
     let encoded = encode_game_save_slot(&slot_entry);
 
@@ -371,6 +448,368 @@ pub fn write_save_blob(game_dir: &Path, name: &str, data: &[u8]) -> io::Result<(
     Ok(())
 }
 
+fn put_u32(out: &mut Vec<u8>, n: u32) {
+    out.extend_from_slice(&n.to_le_bytes());
+}
+
+fn put_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
+    put_u32(out, bytes.len() as u32);
+    out.extend_from_slice(bytes);
+}
+
+fn put_str(out: &mut Vec<u8>, s: &str) {
+    put_bytes(out, s.as_bytes());
+}
+
+fn get_u32(data: &[u8], pos: &mut usize) -> io::Result<u32> {
+    if *pos + 4 > data.len() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "snapshot truncated",
+        ));
+    }
+    let n = u32::from_le_bytes(data[*pos..*pos + 4].try_into().unwrap());
+    *pos += 4;
+    Ok(n)
+}
+
+fn get_bytes<'a>(data: &'a [u8], pos: &mut usize) -> io::Result<&'a [u8]> {
+    let n = get_u32(data, pos)? as usize;
+    if *pos + n > data.len() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "snapshot truncated",
+        ));
+    }
+    let bytes = &data[*pos..*pos + n];
+    *pos += n;
+    Ok(bytes)
+}
+
+fn get_str(data: &[u8], pos: &mut usize) -> io::Result<String> {
+    Ok(String::from_utf8_lossy(get_bytes(data, pos)?).into_owned())
+}
+
+fn encode_value(out: &mut Vec<u8>, value: &Value) {
+    match value {
+        Value::Empty => out.push(0),
+        Value::Int(i) => {
+            out.push(1);
+            out.extend_from_slice(&i.to_le_bytes());
+        }
+        Value::Float(f) => {
+            out.push(2);
+            out.extend_from_slice(&f.to_le_bytes());
+        }
+        Value::Bool(b) => {
+            out.push(3);
+            out.push(u8::from(*b));
+        }
+        Value::Str(s) => {
+            out.push(4);
+            put_str(out, s);
+        }
+        Value::Array(items) => {
+            out.push(5);
+            put_u32(out, items.len() as u32);
+            for item in items {
+                encode_value(out, item);
+            }
+        }
+    }
+}
+
+fn decode_value(data: &[u8], pos: &mut usize) -> io::Result<Value> {
+    if *pos >= data.len() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "snapshot truncated",
+        ));
+    }
+    let tag = data[*pos];
+    *pos += 1;
+    Ok(match tag {
+        0 => Value::Empty,
+        1 => {
+            if *pos + 8 > data.len() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "snapshot truncated",
+                ));
+            }
+            let v = i64::from_le_bytes(data[*pos..*pos + 8].try_into().unwrap());
+            *pos += 8;
+            Value::Int(v)
+        }
+        2 => {
+            if *pos + 8 > data.len() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "snapshot truncated",
+                ));
+            }
+            let v = f64::from_le_bytes(data[*pos..*pos + 8].try_into().unwrap());
+            *pos += 8;
+            Value::Float(v)
+        }
+        3 => {
+            if *pos >= data.len() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "snapshot truncated",
+                ));
+            }
+            let v = data[*pos] != 0;
+            *pos += 1;
+            Value::Bool(v)
+        }
+        4 => Value::Str(get_str(data, pos)?),
+        5 => {
+            let n = get_u32(data, pos)? as usize;
+            let mut items = Vec::with_capacity(n);
+            for _ in 0..n {
+                items.push(decode_value(data, pos)?);
+            }
+            Value::Array(items)
+        }
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "snapshot value tag",
+            ));
+        }
+    })
+}
+
+fn encode_map_values(out: &mut Vec<u8>, map: &HashMap<String, Value>) {
+    put_u32(out, map.len() as u32);
+    for (k, v) in map {
+        put_str(out, k);
+        encode_value(out, v);
+    }
+}
+
+fn decode_map_values(data: &[u8], pos: &mut usize) -> io::Result<HashMap<String, Value>> {
+    let n = get_u32(data, pos)? as usize;
+    let mut map = HashMap::new();
+    for _ in 0..n {
+        let k = get_str(data, pos)?;
+        map.insert(k, decode_value(data, pos)?);
+    }
+    Ok(map)
+}
+
+fn encode_object(out: &mut Vec<u8>, object: &SavedObject) {
+    put_str(out, &object.name);
+    out.push(object.kind);
+    out.push(object.kind_other);
+    out.extend_from_slice(&object.seq.to_le_bytes());
+    put_u32(out, object.props.len() as u32);
+    for (id, value) in &object.props {
+        out.push(*id);
+        encode_value(out, value);
+    }
+    put_u32(out, object.text.len() as u32);
+    for item in &object.text {
+        match item {
+            SavedText::Char(s) => {
+                out.push(0);
+                put_str(out, s);
+            }
+            SavedText::Newline => out.push(1),
+            SavedText::Image { source, align } => {
+                out.push(2);
+                put_str(out, source);
+                out.push(*align);
+            }
+        }
+    }
+    put_u32(out, object.shown as u32);
+    put_u32(out, object.frame as u32);
+    out.push(u8::from(object.archived));
+    out.extend_from_slice(&object.born.to_le_bytes());
+}
+
+fn decode_object(data: &[u8], pos: &mut usize) -> io::Result<SavedObject> {
+    let name = get_str(data, pos)?;
+    if *pos + 2 > data.len() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "snapshot truncated",
+        ));
+    }
+    let kind = data[*pos];
+    let kind_other = data[*pos + 1];
+    *pos += 2;
+    if *pos + 8 > data.len() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "snapshot truncated",
+        ));
+    }
+    let seq = u64::from_le_bytes(data[*pos..*pos + 8].try_into().unwrap());
+    *pos += 8;
+    let prop_n = get_u32(data, pos)? as usize;
+    let mut props = HashMap::new();
+    for _ in 0..prop_n {
+        if *pos >= data.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "snapshot truncated",
+            ));
+        }
+        let id = data[*pos];
+        *pos += 1;
+        props.insert(id, decode_value(data, pos)?);
+    }
+    let text_n = get_u32(data, pos)? as usize;
+    let mut text = Vec::with_capacity(text_n);
+    for _ in 0..text_n {
+        if *pos >= data.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "snapshot truncated",
+            ));
+        }
+        let tag = data[*pos];
+        *pos += 1;
+        text.push(match tag {
+            0 => SavedText::Char(get_str(data, pos)?),
+            1 => SavedText::Newline,
+            2 => {
+                let source = get_str(data, pos)?;
+                if *pos >= data.len() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "snapshot truncated",
+                    ));
+                }
+                let align = data[*pos];
+                *pos += 1;
+                SavedText::Image { source, align }
+            }
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "snapshot text tag",
+                ));
+            }
+        });
+    }
+    let shown = get_u32(data, pos)? as usize;
+    let frame = get_u32(data, pos)? as usize;
+    if *pos + 9 > data.len() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "snapshot truncated",
+        ));
+    }
+    let archived = data[*pos] != 0;
+    *pos += 1;
+    let born = u64::from_le_bytes(data[*pos..*pos + 8].try_into().unwrap());
+    *pos += 8;
+    Ok(SavedObject {
+        name,
+        kind,
+        kind_other,
+        seq,
+        props,
+        text,
+        shown,
+        frame,
+        archived,
+        born,
+    })
+}
+
+fn encode_snapshot(snapshot: &GameSnapshot) -> Vec<u8> {
+    let mut out = Vec::new();
+    encode_map_values(&mut out, &snapshot.globals);
+    put_u32(&mut out, snapshot.global_scopes.len() as u32);
+    for (k, v) in &snapshot.global_scopes {
+        put_str(&mut out, k);
+        put_u32(&mut out, *v);
+    }
+    put_u32(&mut out, snapshot.objects.len() as u32);
+    for object in &snapshot.objects {
+        encode_object(&mut out, object);
+    }
+    put_u32(&mut out, snapshot.cabinets.len() as u32);
+    for (name, objects) in &snapshot.cabinets {
+        put_str(&mut out, name);
+        put_u32(&mut out, objects.len() as u32);
+        for object in objects {
+            encode_object(&mut out, object);
+        }
+    }
+    put_u32(&mut out, snapshot.frames.len() as u32);
+    for frame in &snapshot.frames {
+        put_str(&mut out, &frame.script);
+        put_u32(&mut out, frame.pc);
+        encode_map_values(&mut out, &frame.locals);
+        put_str(&mut out, &frame.result_var);
+        put_u32(&mut out, frame.params.len() as u32);
+        for param in &frame.params {
+            encode_value(&mut out, param);
+        }
+    }
+    out
+}
+
+fn decode_snapshot(data: &[u8]) -> io::Result<GameSnapshot> {
+    let mut pos = 0;
+    let globals = decode_map_values(data, &mut pos)?;
+    let scope_n = get_u32(data, &mut pos)? as usize;
+    let mut global_scopes = HashMap::new();
+    for _ in 0..scope_n {
+        let k = get_str(data, &mut pos)?;
+        global_scopes.insert(k, get_u32(data, &mut pos)?);
+    }
+    let obj_n = get_u32(data, &mut pos)? as usize;
+    let mut objects = Vec::with_capacity(obj_n);
+    for _ in 0..obj_n {
+        objects.push(decode_object(data, &mut pos)?);
+    }
+    let cab_n = get_u32(data, &mut pos)? as usize;
+    let mut cabinets = HashMap::new();
+    for _ in 0..cab_n {
+        let name = get_str(data, &mut pos)?;
+        let n = get_u32(data, &mut pos)? as usize;
+        let mut objects = Vec::with_capacity(n);
+        for _ in 0..n {
+            objects.push(decode_object(data, &mut pos)?);
+        }
+        cabinets.insert(name, objects);
+    }
+    let frame_n = get_u32(data, &mut pos)? as usize;
+    let mut frames = Vec::with_capacity(frame_n);
+    for _ in 0..frame_n {
+        let script = get_str(data, &mut pos)?;
+        let pc = get_u32(data, &mut pos)?;
+        let locals = decode_map_values(data, &mut pos)?;
+        let result_var = get_str(data, &mut pos)?;
+        let param_n = get_u32(data, &mut pos)? as usize;
+        let mut params = Vec::with_capacity(param_n);
+        for _ in 0..param_n {
+            params.push(decode_value(data, &mut pos)?);
+        }
+        frames.push(SavedFrame {
+            script,
+            pc,
+            locals,
+            result_var,
+            params,
+        });
+    }
+    Ok(GameSnapshot {
+        globals,
+        global_scopes,
+        objects,
+        cabinets,
+        frames,
+    })
+}
+
 /// Carga una partida desde el archivo `save.dat`.
 pub fn load_game(game_dir: &Path, slot: i64) -> io::Result<SaveSlot> {
     let save_path = save_file_path(game_dir);
@@ -405,6 +844,7 @@ mod tests {
             page: "ノベルシステム\\セーブ.lsb".to_string(),
             label: 46,
             globals: globals.clone(),
+            snapshot: None,
         };
 
         let encoded = encode_game_save_slot(&slot);
@@ -431,13 +871,22 @@ mod tests {
         globals.insert("StatusBGMVolume".to_string(), Value::Int(800));
         globals.insert("SceneIndex".to_string(), Value::Int(42));
 
-        save_game(&temp_dir, 0, "main.lsb", 10, "Partida 001", &globals).expect("save 0 ok");
+        save_game(&temp_dir, 0, "main.lsb", 10, "Partida 001", &globals, None).expect("save 0 ok");
 
         assert_eq!(read_save_caption(&temp_dir, 0), "Partida 001");
         assert_eq!(read_save_caption(&temp_dir, 1), ""); // slot 1 aun vacio
 
         globals.insert("SceneIndex".to_string(), Value::Int(99));
-        save_game(&temp_dir, 1, "next.lsb", 25, "Partida 002 Final", &globals).expect("save 1 ok");
+        save_game(
+            &temp_dir,
+            1,
+            "next.lsb",
+            25,
+            "Partida 002 Final",
+            &globals,
+            None,
+        )
+        .expect("save 1 ok");
 
         assert_eq!(read_save_caption(&temp_dir, 0), "Partida 001");
         assert_eq!(read_save_caption(&temp_dir, 1), "Partida 002 Final");
@@ -468,7 +917,7 @@ mod tests {
         // Convive con un slot de partida.
         let mut globals = HashMap::new();
         globals.insert("x".into(), Value::Int(1));
-        save_game(&temp_dir, 0, "p.lsb", 1, "c", &globals).expect("save game");
+        save_game(&temp_dir, 0, "p.lsb", 1, "c", &globals, None).expect("save game");
         assert_eq!(
             read_save_blob(&temp_dir, "__savescr0.gal").as_deref(),
             Some(b"gal-bytes".as_slice()),

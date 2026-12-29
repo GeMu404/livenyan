@@ -1,7 +1,9 @@
-use super::Vm;
-use crate::lsb::expr::eval;
+use super::{Frame, Vm};
+use crate::lsb::expr::{Value, eval};
 use crate::lsb::names::Prop;
 use crate::lsb::{CmdType, Command};
+use crate::save::{GameSnapshot, SavedFrame, SavedObject, SavedText};
+use crate::scene::{Kind, Obj, TextItem};
 
 impl Vm {
     /// SaveCabinet / LoadCabinet: mueve componentes de 裏 al cabinet y de vuelta.
@@ -83,9 +85,16 @@ impl Vm {
         let label = c.u32("Label").unwrap_or(0);
         let caption = self.eval(c.expr("Caption")).as_str();
         let detail = format!("slot={slot} page={page:?} label={label} caption={caption:?}");
-        if let Err(e) =
-            crate::save::save_game(&self.save_dir, slot, page, label, &caption, &self.globals)
-        {
+        let snapshot = self.capture_snapshot();
+        if let Err(e) = crate::save::save_game(
+            &self.save_dir,
+            slot,
+            page,
+            label,
+            &caption,
+            &self.globals,
+            Some(snapshot),
+        ) {
             log::error!("GameSave error: {e}");
         }
         detail
@@ -97,7 +106,11 @@ impl Vm {
         *detail = format!("slot={slot}");
         match crate::save::load_game(&self.save_dir, slot) {
             Ok(saved) => {
-                self.globals.extend(saved.globals);
+                if let Some(snapshot) = saved.snapshot {
+                    self.restore_snapshot(snapshot);
+                } else {
+                    self.globals.extend(saved.globals);
+                }
                 self.trace(c, detail.clone());
                 if self.goto_script(&saved.page, saved.label, false, String::new(), vec![]) {
                     self.yielded = true;
@@ -110,4 +123,147 @@ impl Vm {
             }
         }
     }
+
+    fn capture_snapshot(&self) -> GameSnapshot {
+        GameSnapshot {
+            globals: self.globals.clone(),
+            global_scopes: self.global_scopes.clone(),
+            objects: self.scene.live().map(save_object).collect(),
+            cabinets: self
+                .cabinets
+                .iter()
+                .map(|(name, objects)| (name.clone(), objects.iter().map(save_object).collect()))
+                .collect(),
+            frames: self
+                .frames
+                .iter()
+                .map(|frame| SavedFrame {
+                    script: frame.script.name.clone(),
+                    pc: frame.pc as u32,
+                    locals: frame.locals.clone(),
+                    result_var: frame.result_var.clone(),
+                    params: frame.params.clone(),
+                })
+                .collect(),
+        }
+    }
+
+    fn restore_snapshot(&mut self, snapshot: GameSnapshot) {
+        self.globals = snapshot.globals;
+        self.global_scopes = snapshot.global_scopes;
+        self.scene.clear();
+        for saved in snapshot.objects {
+            self.scene.put(load_object(saved));
+        }
+        self.cabinets = snapshot
+            .cabinets
+            .into_iter()
+            .map(|(name, objects)| (name, objects.into_iter().map(load_object).collect()))
+            .collect();
+        let mut frames = Vec::new();
+        for saved in snapshot.frames {
+            let Some(script) = self.assets.script(&saved.script) else {
+                continue;
+            };
+            frames.push(Frame {
+                script,
+                pc: saved.pc as usize,
+                locals: saved.locals,
+                result_var: saved.result_var,
+                params: saved.params,
+                saved_state: None,
+                sender: None,
+                event_prop: None,
+                auto_scrap_sender: false,
+            });
+        }
+        if !frames.is_empty() {
+            self.frames = frames;
+        }
+    }
+}
+
+fn kind_tag(kind: Kind) -> (u8, u8) {
+    match kind {
+        Kind::Image => (0, 0),
+        Kind::Message => (1, 0),
+        Kind::Box => (2, 0),
+        Kind::Tile => (3, 0),
+        Kind::Button => (4, 0),
+        Kind::Slider => (5, 0),
+        Kind::Edit => (6, 0),
+        Kind::Caption => (7, 0),
+        Kind::Menu => (8, 0),
+        Kind::Movie => (9, 0),
+        Kind::Other(cmd) => (255, cmd),
+    }
+}
+
+fn kind_from_tag(kind: u8, other: u8) -> Kind {
+    match kind {
+        0 => Kind::Image,
+        1 => Kind::Message,
+        2 => Kind::Box,
+        3 => Kind::Tile,
+        4 => Kind::Button,
+        5 => Kind::Slider,
+        6 => Kind::Edit,
+        7 => Kind::Caption,
+        8 => Kind::Menu,
+        9 => Kind::Movie,
+        _ => Kind::Other(other),
+    }
+}
+
+fn save_object(object: &Obj) -> SavedObject {
+    let (kind, kind_other) = kind_tag(object.kind);
+    SavedObject {
+        name: object.name.clone(),
+        kind,
+        kind_other,
+        seq: object.seq,
+        props: object.props.clone(),
+        text: object
+            .text
+            .iter()
+            .map(|item| match item {
+                TextItem::Char(s) => SavedText::Char(s.clone()),
+                TextItem::Newline => SavedText::Newline,
+                TextItem::Image { source, align } => SavedText::Image {
+                    source: source.clone(),
+                    align: *align,
+                },
+            })
+            .collect(),
+        shown: object.shown,
+        frame: object.frame,
+        archived: object.archived_flag(),
+        born: object.born_frame(),
+    }
+}
+
+fn load_object(saved: SavedObject) -> Obj {
+    let mut props = saved.props;
+    props
+        .entry(Prop::NAME)
+        .or_insert_with(|| Value::Str(saved.name.clone()));
+    Obj::restored(
+        saved.name,
+        kind_from_tag(saved.kind, saved.kind_other),
+        saved.seq,
+        props,
+        saved
+            .text
+            .into_iter()
+            .map(|item| match item {
+                SavedText::Char(s) => TextItem::Char(s),
+                SavedText::Newline => TextItem::Newline,
+                SavedText::Image { source, align } => TextItem::Image { source, align },
+            })
+            .collect(),
+        saved.shown,
+        saved.frame,
+        saved.archived,
+        saved.born,
+    )
 }

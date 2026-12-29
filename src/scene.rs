@@ -197,6 +197,51 @@ impl Obj {
             .unwrap_or(true)
     }
 
+    pub fn archived_flag(&self) -> bool {
+        self.archived
+    }
+
+    pub fn set_archived(&mut self, archived: bool) {
+        self.archived = archived;
+    }
+
+    pub fn born_frame(&self) -> u64 {
+        self.born
+    }
+
+    pub fn set_born(&mut self, born: u64) {
+        self.born = born;
+    }
+
+    pub fn restored(
+        name: String,
+        kind: Kind,
+        seq: u64,
+        props: HashMap<u8, Value>,
+        text: Vec<TextItem>,
+        shown: usize,
+        frame: usize,
+        archived: bool,
+        born: u64,
+    ) -> Self {
+        Self {
+            name,
+            kind,
+            seq,
+            props,
+            text,
+            shown,
+            text_rev: 1,
+            frame,
+            archived,
+            born,
+            play: None,
+            anim: None,
+            placeholder: false,
+            ended_unnotified: false,
+        }
+    }
+
     /// Escala de dibujo. **fuente primaria** (`docs/livenovel/media.html` Movie):
     /// `PR_FLOATZOOM*` 1 = 1×; `PR_ZOOM*` 256 = 1×. Sin prop → 1×.
     pub fn zoom_xy(&self) -> (f64, f64) {
