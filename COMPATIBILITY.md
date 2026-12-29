@@ -97,7 +97,7 @@ Ids: `src/lsb/names.rs`. Parse: `src/lsb/mod.rs`.
 | 28 | TextClr | `ok` | Vaciar texto caja | | |
 | 29 | CallHist | `ok` | Volcar historial | | |
 | 30 | Button | `ok` | Botón | | |
-| 31–35 | While* / Break / Continue | `ok` | Bucles | Yield por frame | |
+| 31–35 | While* / Break / Continue | `ok` | Bucles | WhileInit/WhileLoop siguen en el mismo frame; el presupuesto corta | Pista: port Android / livemaker_player COMP-SAVEFLOW-01 |
 | 36–37 | ParticleNew / FireNew | `placeholder` | FX | Solo objeto | |
 | 38–39 | GameSave / GameLoad | `ok` / `partial` | Save slots | Globals + page/label | No snapshot escena completo |
 | 40 | PCReset | `ok` | PC → Page; AllClear = stack | `step_pc_reset` | **fuente primaria** `sequence.html`「PCリセット」 |

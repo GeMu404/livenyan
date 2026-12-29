@@ -447,8 +447,10 @@ impl Vm {
     pub(crate) fn step_while_loop(&mut self, script: &Lsb, c: &Command) -> usize {
         self.eval(c.expr("Calc"));
         let next = Self::loop_target(script, c.u32("Start").unwrap_or(0), CmdType::While);
-        // LiveMaker es cooperativo: cada vuelta cede el frame (eventos, texto, timers)
-        self.yielded = true;
+        // WhileInit/WhileLoop siguen en el mismo frame. El presupuesto de
+        // `update` corta un bucle infinito. Ceder cada vuelta alargaba la
+        // inicialización de datos a miles de frames. Pista: port Android y
+        // livemaker_player COMP-SAVEFLOW-01.
         next
     }
 

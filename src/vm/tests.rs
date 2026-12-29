@@ -1813,6 +1813,100 @@ fn wait_then_flag(calc: LiveParser) -> Vec<Command> {
     ]
 }
 
+fn cmd(kind: CmdType, fields: Vec<(&'static str, crate::lsb::Field)>) -> Command {
+    Command {
+        kind: kind as u8,
+        indent: 0,
+        mute: false,
+        not_update: false,
+        line_no: 0,
+        fields,
+    }
+}
+
+#[test]
+fn while_loop_finishes_a_data_batch_in_one_frame() {
+    let mut vm = fixture_vm();
+    vm.assign("i", Value::Int(0));
+    install_script(
+        &mut vm,
+        vec![
+            cmd(
+                CmdType::WhileInit,
+                vec![(
+                    "Calc",
+                    crate::lsb::Field::Expr(LiveParser {
+                        entries: vec![crate::lsb::OpeData {
+                            op: crate::lsb::op::TO,
+                            name: "i".into(),
+                            func: None,
+                            operands: vec![Param::Int(0)],
+                        }],
+                    }),
+                )],
+            ),
+            cmd(
+                CmdType::While,
+                vec![
+                    (
+                        "Calc",
+                        crate::lsb::Field::Expr(LiveParser {
+                            entries: vec![crate::lsb::OpeData {
+                                op: crate::lsb::op::SMALL,
+                                name: String::new(),
+                                func: None,
+                                operands: vec![Param::Var("i".into()), Param::Int(3)],
+                            }],
+                        }),
+                    ),
+                    ("End", crate::lsb::Field::U32(4)),
+                ],
+            ),
+            cmd(
+                CmdType::Calc,
+                vec![(
+                    "Calc",
+                    crate::lsb::Field::Expr(LiveParser {
+                        entries: vec![crate::lsb::OpeData {
+                            op: crate::lsb::op::PLUS,
+                            name: "i".into(),
+                            func: None,
+                            operands: vec![Param::Var("i".into()), Param::Int(1)],
+                        }],
+                    }),
+                )],
+            ),
+            cmd(
+                CmdType::WhileLoop,
+                vec![
+                    (
+                        "Calc",
+                        crate::lsb::Field::Expr(LiveParser { entries: vec![] }),
+                    ),
+                    ("Start", crate::lsb::Field::U32(1)),
+                ],
+            ),
+            cmd(
+                CmdType::Calc,
+                vec![(
+                    "Calc",
+                    crate::lsb::Field::Expr(LiveParser {
+                        entries: vec![crate::lsb::OpeData {
+                            op: crate::lsb::op::TO,
+                            name: "done".into(),
+                            func: None,
+                            operands: vec![Param::Int(1)],
+                        }],
+                    }),
+                )],
+            ),
+        ],
+    );
+    vm.update(0.0, 64);
+    assert_eq!(vm.var("i"), Some(&Value::Int(3)));
+    assert_eq!(vm.var("done"), Some(&Value::Int(1)));
+}
+
 #[test]
 fn zero_time_wait_stays_while_its_condition_holds() {
     let mut vm = fixture_vm();
