@@ -78,7 +78,8 @@ impl Vm {
         }
     }
 
-    /// GameSave: escribe el slot con la página, etiqueta y caption del comando.
+    /// GameSave: `Page`/`Label` son la ロード後コール先 (`file.html`).
+    /// El snapshot apunta a la línea siguiente al GameSave.
     pub(crate) fn step_game_save(&mut self, c: &Command) -> String {
         let slot = self.eval(c.expr("No")).as_int();
         let page = c.str("Page").unwrap_or_default();
@@ -108,13 +109,24 @@ impl Vm {
             Ok(saved) => {
                 if let Some(snapshot) = saved.snapshot {
                     self.restore_snapshot(snapshot);
+                    // Slots anteriores a este cambio guardaban el PC en el GameSave.
+                    self.skip_saved_gamesave();
+                    self.trace(c, detail.clone());
+                    // file.html: tras cargar se sigue en la línea siguiente; antes,
+                    // si hay ロード後コール先, se llama esa página.
+                    if !saved.page.is_empty() {
+                        self.goto_script(&saved.page, saved.label, true, String::new(), vec![]);
+                    }
                 } else {
                     self.globals.extend(saved.globals);
+                    self.trace(c, detail.clone());
+                    // NySave103 no guarda PC: se conserva el salto legado a Page.
+                    if self.goto_script(&saved.page, saved.label, false, String::new(), vec![]) {
+                        self.yielded = true;
+                        return true;
+                    }
                 }
-                self.trace(c, detail.clone());
-                if self.goto_script(&saved.page, saved.label, false, String::new(), vec![]) {
-                    self.yielded = true;
-                }
+                self.yielded = true;
                 true
             }
             Err(e) => {
@@ -139,7 +151,7 @@ impl Vm {
                 .iter()
                 .map(|frame| SavedFrame {
                     script: frame.script.name.clone(),
-                    pc: frame.pc as u32,
+                    pc: Self::resume_pc(frame),
                     locals: frame.locals.clone(),
                     result_var: frame.result_var.clone(),
                     params: frame.params.clone(),
@@ -182,6 +194,32 @@ impl Vm {
             self.frames = frames;
         }
         self.var_stack = snapshot.var_stack;
+    }
+
+    fn resume_pc(frame: &Frame) -> u32 {
+        let pc = frame.pc;
+        if frame
+            .script
+            .commands
+            .get(pc)
+            .is_some_and(|command| CmdType::from(command.kind) == CmdType::GameSave)
+        {
+            (pc + 1) as u32
+        } else {
+            pc as u32
+        }
+    }
+
+    fn skip_saved_gamesave(&mut self) {
+        if let Some(frame) = self.frames.last_mut()
+            && frame
+                .script
+                .commands
+                .get(frame.pc)
+                .is_some_and(|command| CmdType::from(command.kind) == CmdType::GameSave)
+        {
+            frame.pc += 1;
+        }
     }
 }
 

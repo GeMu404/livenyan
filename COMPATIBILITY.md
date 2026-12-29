@@ -99,7 +99,7 @@ Ids: `src/lsb/names.rs`. Parse: `src/lsb/mod.rs`.
 | 30 | Button | `ok` | Botón | | |
 | 31–35 | While* / Break / Continue | `ok` | Bucles | WhileInit/WhileLoop siguen en el mismo frame; el presupuesto corta | Pista: port Android / livemaker_player COMP-SAVEFLOW-01 |
 | 36–37 | ParticleNew / FireNew | `placeholder` | FX | Solo objeto | |
-| 38–39 | GameSave / GameLoad | `ok` | Save slots | Snapshot de globals (con arrays), escena, cabinets, pila y grupos `PushVar`. Slots `NySave103`/`NySave104` siguen cargando; `NySave105` guarda el `CmdType` de cada objeto | `file.html` 現在の状態 |
+| 38–39 | GameSave / GameLoad | `ok` | Save slots | Snapshot de globals (con arrays), escena, cabinets, pila y grupos `PushVar`. Tras cargar se reanuda en la línea siguiente al `GameSave`; si `Page` no está vacío se llama esa página (`file.html` ロード後コール先). Slots `NySave103`/`NySave104` siguen cargando; `NySave105` guarda el `CmdType` de cada objeto. `NySave103` no tiene PC: el salto legado a `Page` se conserva | `file.html` 現在の状態 |
 | 40 | PCReset | `ok` | PC → Page; AllClear = stack | `step_pc_reset` | **fuente primaria** `sequence.html`「PCリセット」 |
 | 41 | Reset | `ok` / `no confirmado` | Wipe escena + vars (≠ status) + stack → Page | `step_reset`; status = scope 3. Conserva el búfer `PushVar` (manual calla; pista livemaker_player) | **fuente primaria** `sequence.html`「リセット」 |
 | 42 | Sound | `ok` / `partial` | Audio canal | Cada canal conserva su volumen; `PR_VOLUME` 0–1000 y `PR_PAN`/`BALANCE` −10000–10000 (`media.html`). Curva de pan lineal: **no confirmado**. MIDI (`.mid`/`.midi`) se sintetiza a PCM (**I16**); `tutorial01.html` lista MIDI entre los sonidos | SDL3 |

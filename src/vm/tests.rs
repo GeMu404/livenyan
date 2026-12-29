@@ -857,6 +857,52 @@ fn reset_keeps_the_push_var_buffer() {
 }
 
 #[test]
+fn game_load_resumes_after_save_and_calls_the_after_load_page() {
+    let mut vm = fixture_vm();
+    let temp = std::env::temp_dir().join("livenyan_gamesave_afterload");
+    let _ = std::fs::remove_dir_all(&temp);
+    std::fs::create_dir_all(&temp).unwrap();
+    vm.save_dir = temp.clone();
+    let page = vm.frames.last().unwrap().script.name.clone();
+    let resume = 2.min(
+        vm.frames
+            .last()
+            .unwrap()
+            .script
+            .commands
+            .len()
+            .saturating_sub(1),
+    );
+    vm.frames.last_mut().unwrap().pc = resume;
+    vm.step_game_save(&cmd(
+        CmdType::GameSave,
+        vec![
+            ("No", crate::lsb::Field::Expr(literal(Param::Int(1)))),
+            ("Page", crate::lsb::Field::Str(page.clone())),
+            ("Label", crate::lsb::Field::U32(1)),
+            (
+                "Caption",
+                crate::lsb::Field::Expr(literal(Param::Str("slot".into()))),
+            ),
+        ],
+    ));
+    vm.frames.last_mut().unwrap().pc = 0;
+    let mut detail = String::new();
+    assert!(vm.step_game_load(
+        &cmd(
+            CmdType::GameLoad,
+            vec![("No", crate::lsb::Field::Expr(literal(Param::Int(1))))],
+        ),
+        &mut detail,
+    ));
+    // file.html: se llama la ロード後コール先; al volver, la línea guardada.
+    assert_eq!(vm.frames.len(), 2);
+    assert_eq!(vm.frames.last().unwrap().pc, 1);
+    assert_eq!(vm.frames[0].pc, resume);
+    let _ = std::fs::remove_dir_all(&temp);
+}
+
+#[test]
 fn pc_reset_all_clear_drops_call_stack() {
     // sequence.html「PCリセット」AllClear ON: stack vacío tras el salto.
     let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/game.exe");
