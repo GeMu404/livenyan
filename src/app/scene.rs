@@ -477,6 +477,48 @@ fn apply_texture_alpha(texture: &mut Texture, alpha: u8, additive: bool) {
     texture.set_alpha_mod(alpha);
 }
 
+/// Copia con volteo y rotación del host.
+///
+/// `graphic.html`: `PR_FLIPH`/`PR_FLIPV` y ángulo alrededor de `PR_OFFSET*`.
+/// El centro va en coordenadas del rectángulo destino. Sentido horario SDL:
+/// **no confirmado**.
+fn copy_oriented(
+    canvas: &mut Canvas<Window>,
+    texture: &Texture,
+    src: Option<FRect>,
+    dst: FRect,
+    angle_deg: f64,
+    center: FPoint,
+    flip_h: bool,
+    flip_v: bool,
+) {
+    if angle_deg == 0.0 && !flip_h && !flip_v {
+        let _ = canvas.copy(texture, src, dst);
+        return;
+    }
+    let _ = canvas.copy_ex(texture, src, dst, angle_deg, center, flip_h, flip_v);
+}
+
+fn host_orient(o: &Obj) -> (f64, FPoint, bool, bool) {
+    let motion = motion_ignores_host_alpha(&o.str(Prop::SOURCE));
+    let (zx, zy) = if motion { (1.0, 1.0) } else { o.zoom_xy() };
+    let (ox, oy) = if motion {
+        (0.0, 0.0)
+    } else {
+        (
+            o.int(Prop::OFFSETX, 0) as f64 * zx,
+            o.int(Prop::OFFSETY, 0) as f64 * zy,
+        )
+    };
+    let (flip_h, flip_v) = o.flip_xy();
+    (
+        o.angle_deg(),
+        FPoint::new(ox as f32, oy as f32),
+        flip_h,
+        flip_v,
+    )
+}
+
 pub(super) fn gal_animation_frame(delays: &[u32], elapsed_ms: f64) -> Option<usize> {
     if delays.len() < 2 {
         return None;
@@ -1097,10 +1139,19 @@ pub(super) fn draw_scene(
                 let width = iw as f32 * sprite.scale_x;
                 let height = ih as f32 * sprite.scale_y;
                 if width > 0.0 && height > 0.0 {
-                    let _ = canvas.copy(
+                    let (angle, center, flip_h, flip_v) = host_orient(o);
+                    // El centro del host está en el origen del cinema; el sprite
+                    // ya está desplazado, así que el pivote se resta de ese origen.
+                    let sprite_center = FPoint::new(center.x - sprite.x, center.y - sprite.y);
+                    copy_oriented(
+                        canvas,
                         texture,
                         None,
                         FRect::new(x as f32 + sprite.x, y as f32 + sprite.y, width, height),
+                        angle,
+                        sprite_center,
+                        flip_h,
+                        flip_v,
                     );
                     rendered += 1;
                 }
@@ -1318,7 +1369,17 @@ pub(super) fn draw_scene(
                             ty += ih as f32;
                         }
                     } else {
-                        let _ = canvas.copy(texture, None, FRect::new(x as f32, y as f32, dw, dh));
+                        let (angle, center, flip_h, flip_v) = host_orient(o);
+                        copy_oriented(
+                            canvas,
+                            texture,
+                            None,
+                            FRect::new(x as f32, y as f32, dw, dh),
+                            angle,
+                            center,
+                            flip_h,
+                            flip_v,
+                        );
                     }
                     texture.set_color_mod(255, 255, 255);
                     if crossfade_safe {
@@ -1338,7 +1399,17 @@ pub(super) fn draw_scene(
                             (f64::from(alpha) * progress).round() as u8,
                             additive,
                         );
-                        let _ = canvas.copy(texture, None, FRect::new(x as f32, y as f32, dw, dh));
+                        let (angle, center, flip_h, flip_v) = host_orient(o);
+                        copy_oriented(
+                            canvas,
+                            texture,
+                            None,
+                            FRect::new(x as f32, y as f32, dw, dh),
+                            angle,
+                            center,
+                            flip_h,
+                            flip_v,
+                        );
                         texture.set_color_mod(255, 255, 255);
                     }
                 }
@@ -1818,7 +1889,17 @@ pub(super) fn draw_scene(
                 drawn[di].rect = (x as f32, y as f32, dw, dh);
                 if let Some((texture, _, _, _, _)) = gfx.video_textures.get_mut(&o.name) {
                     apply_texture_alpha(texture, alpha, additive);
-                    let _ = canvas.copy(texture, None, FRect::new(x as f32, y as f32, dw, dh));
+                    let (angle, center, flip_h, flip_v) = host_orient(o);
+                    copy_oriented(
+                        canvas,
+                        texture,
+                        None,
+                        FRect::new(x as f32, y as f32, dw, dh),
+                        angle,
+                        center,
+                        flip_h,
+                        flip_v,
+                    );
                 }
                 drawn[di].extra = format!("video frame {sequence}");
             }

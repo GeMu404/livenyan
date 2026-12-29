@@ -21,7 +21,7 @@ use sdl3::keyboard::Mod;
 use sdl3::mouse::{MouseButton, MouseWheelDirection};
 use sdl3::pixels::{Color, PixelFormat};
 
-use sdl3::render::{BlendMode, Canvas, FRect, ScaleMode, Texture, TextureCreator};
+use sdl3::render::{BlendMode, Canvas, FPoint, FRect, ScaleMode, Texture, TextureCreator};
 use sdl3::video::{Window, WindowContext};
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};

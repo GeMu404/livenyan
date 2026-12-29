@@ -284,6 +284,35 @@ impl Obj {
         zoom_xy_from_props(&self.props)
     }
 
+    /// Ángulo de dibujo en grados, alrededor de `PR_OFFSETX/Y`.
+    ///
+    /// **fuente primaria** `graphic.html`: `PR_FLOATANGLE` usa `2π` = 360°;
+    /// `PR_ANGLE` usa 256 = 360°. Si están las dos, manda la real.
+    /// El sentido horario es el de SDL: **no confirmado** frente al runtime.
+    pub fn angle_deg(&self) -> f64 {
+        if let Some(v) = self.props.get(&Prop::FLOATANGLE) {
+            let rad = v.as_f64();
+            if rad.is_finite() {
+                return rad.to_degrees();
+            }
+        }
+        if let Some(v) = self.props.get(&Prop::ANGLE) {
+            let a = v.as_f64();
+            if a.is_finite() {
+                return a * (360.0 / 256.0);
+            }
+        }
+        0.0
+    }
+
+    /// `graphic.html`: `PR_FLIPH` invierte izquierda/derecha; `PR_FLIPV`, arriba/abajo.
+    pub fn flip_xy(&self) -> (bool, bool) {
+        (
+            self.props.get(&Prop::FLIPH).is_some_and(Value::truthy),
+            self.props.get(&Prop::FLIPV).is_some_and(Value::truthy),
+        )
+    }
+
     /// `docs/livenovel/graphic.html` (マウス透過) nombra IM_NONE / IM_ALL /
     /// IM_CLICK / IM_LCLICK / IM_RCLICK y no da los enteros. El novel system
     /// escribe 0 (recibe), 1 (ignora todo) y 4 (ignora el clic izquierdo).
@@ -647,7 +676,25 @@ impl Scene {
                     }
                     o.text_rev += 1;
                 }
-                o.props.insert(prop, v);
+                o.props.insert(prop, v.clone());
+                // graphic.html: escribir el ángulo entero reescribe el real, y al revés.
+                if prop == Prop::ANGLE {
+                    let a = v.as_f64();
+                    if a.is_finite() {
+                        o.props.insert(
+                            Prop::FLOATANGLE,
+                            Value::Float(a * (std::f64::consts::TAU / 256.0)),
+                        );
+                    }
+                } else if prop == Prop::FLOATANGLE {
+                    let rad = v.as_f64();
+                    if rad.is_finite() {
+                        o.props.insert(
+                            Prop::ANGLE,
+                            Value::Int((rad * 256.0 / std::f64::consts::TAU).round() as i64),
+                        );
+                    }
+                }
                 true
             }
             None => false,
@@ -1002,7 +1049,26 @@ impl Scene {
             let t = m.ease.apply(t);
             let v = m.from + (m.to - m.from) * t;
             if let Some(Slot::Live(o)) = self.slots.get_mut(&m.obj) {
-                o.props.insert(m.prop, Value::Int(v.round() as i64));
+                if matches!(
+                    m.prop,
+                    Prop::FLOATZOOMX | Prop::FLOATZOOMY | Prop::FLOATANGLE
+                ) {
+                    o.props.insert(m.prop, Value::Float(v));
+                    if m.prop == Prop::FLOATANGLE {
+                        o.props.insert(
+                            Prop::ANGLE,
+                            Value::Int((v * 256.0 / std::f64::consts::TAU).round() as i64),
+                        );
+                    }
+                } else {
+                    o.props.insert(m.prop, Value::Int(v.round() as i64));
+                    if m.prop == Prop::ANGLE {
+                        o.props.insert(
+                            Prop::FLOATANGLE,
+                            Value::Float(v * (std::f64::consts::TAU / 256.0)),
+                        );
+                    }
+                }
             }
             if t >= 1.0 {
                 done.push(i);
@@ -1249,5 +1315,23 @@ mod tests {
                 .map(|o| o.name.as_str()),
             Some("box")
         );
+    }
+
+    #[test]
+    fn angle_and_floatangle_stay_in_sync() {
+        // graphic.html: ANGLE 256 = 360°; FLOATANGLE 2π = 360°; cada una reescribe la otra.
+        let mut scene = Scene::default();
+        scene.create("sprite", Kind::Image, HashMap::new());
+        assert!(scene.set("sprite", Prop::ANGLE, Value::Int(64)));
+        let sprite = scene.get("sprite").unwrap();
+        assert!((sprite.angle_deg() - 90.0).abs() < 1e-6);
+        assert!(scene.set(
+            "sprite",
+            Prop::FLOATANGLE,
+            Value::Float(std::f64::consts::PI)
+        ));
+        assert_eq!(scene.get("sprite").unwrap().int(Prop::ANGLE, -1), 128);
+        assert!(scene.set("sprite", Prop::FLIPH, Value::Bool(true)));
+        assert_eq!(scene.get("sprite").unwrap().flip_xy(), (true, false));
     }
 }
