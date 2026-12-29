@@ -1956,6 +1956,24 @@ fn listcompo_without_parent_lists_all_live_components() {
 }
 
 #[test]
+fn call_params_are_read_from_paramstr() {
+    let mut vm = fixture_vm();
+    assert!(vm.goto_script(
+        "",
+        0,
+        true,
+        String::new(),
+        vec![Value::Str("startup".into())]
+    ));
+    assert_eq!(vm.system_var("@ParamCount"), Some(Value::Int(1)));
+    assert_eq!(
+        vm.system_var("@ParamStr"),
+        Some(Value::Array(vec![Value::Str("startup".into())]))
+    );
+    assert!(vm.lookup("Param1").is_none());
+}
+
+#[test]
 fn mouse_and_key_edges_are_system_variables() {
     let mut vm = fixture_vm();
     vm.set_mouse_button(false, true);

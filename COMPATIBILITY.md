@@ -76,7 +76,7 @@ Ids: `src/lsb/names.rs`. Parse: `src/lsb/mod.rs`.
 | 0–2 | If / Elseif / Else | `ok` | Bifurcación por Calc | Igual | flujo estándar |
 | 3 | Label | `ok` | Marca | Trace / destino Jump | |
 | 4 | Jump | `ok` | Salto a Page[:Label] | `goto_script` | |
-| 5 | Call | `ok` | Llamada con stack | Stack + Params | Params → `Param1..N` **provisional** |
+| 5 | Call | `ok` | Llamada con stack | Stack + `@ParamStr` / `@ParamCount` | `sequence.html`: args por `@ParamStr[0…]`. Pista: livemaker_player COMP-0010 |
 | 6 | Exit | `ok` | Return si Calc | `do_return` | |
 | 7 | Wait | `ok` / `no confirmado` | Espera tiempo / cond | Implementado; Wait 0 edge | Comentarios en `step_wait` |
 | 8–10 | BoxNew / ImgNew / MesNew | `ok` | Crear componentes | `step_obj_new`. Imagen y tile: `PR_BRIGHTNESS` 0 igual, 255 blanco, -255 negro | `graphic.html` 明るさ |
@@ -182,7 +182,7 @@ Diseño estable: **no** son bugs ni “hasta que haya 1:1”.
 | W6 | SETWALLPAPER / tag | `false` / ignore + warn | interpretación “no wallpaper host” | Opcional API DE |
 | W7 | IFDEF* | no-op | no confirmado | ¿Aparecen en LSB? |
 | W8 | TextIns caja ausente | Stand-in | inventado | OK si novel system lo asume |
-| W9 | Call Params | `Param1..N` | no confirmado | Experimento |
+| W9 | *(cerrado)* | Call usa `@ParamStr` | **fuente primaria** `sequence.html` | — |
 | W10 | Props WIDTH/HEIGHT Movie | Ignorados | **I1** | Mantener |
 | W11 | LCM angle/clip | Omitir | inventado | Parse o → interpretación |
 | W12 | LFT U+0020 / TTF | Síntesis / Noto | inventado + I3 | |
@@ -236,7 +236,7 @@ Cruce de este índice y de [`LIVEMAKER-INTERFACE-REFERENCE.md`](LIVEMAKER-INTERF
 
 | ID | Hallazgo | Qué mueve hoy | Si no se sostiene, o si aparece en otro objeto |
 |----|----------|---------------|--------------------------------------------------|
-| H1 | `Call` publica `Param1..N` (**provisional**, W9) | Nombres que lee la página llamada | Otros nombres, o solo la pila: esos `ParamN` dejan de valer |
+| H1 | *(cerrado)* `Call` publica `@ParamStr[0…]` (`sequence.html`) | La página llamada lee `@ParamStr` | Si un script leyera `ParamN`, habría que reabrir |
 | H2 | `Wait` 0 tiene un edge distinto (**no confirmado**) | `step_wait` | Cambia el frame de espera o el salto de la condición |
 | H3 | `SetProp VISIBLE=1` desarchiva el objeto y su descendencia, sin Flip de entrada. **Experimento** en un juego LiveNovel, MESOFF/FACE → 再生中 | Archivo en ese Flip | No copiarlo a otro objeto que escriba `VISIBLE` hasta repetir el caso |
 | H4 | Cinema sin LCM usa milisegundos fijos (**temporal**, W3) | Duración del placeholder | Con LCM usable, el clip y el tiempo sustituyen el placeholder |

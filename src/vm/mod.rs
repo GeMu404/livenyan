@@ -1732,15 +1732,11 @@ impl Vm {
         }
         self.prefetch_from(&script, pc);
         if push {
-            let mut locals = HashMap::new();
-            // Param1..N: **provisional** (COMPATIBILITY H1).
-            for (i, p) in params.iter().enumerate() {
-                locals.insert(format!("Param{}", i + 1), p.clone());
-            }
+            // sequence.html: los args del Call se leen por @ParamStr[0…], no por Param1..N.
             self.frames.push(Frame {
                 script,
                 pc,
-                locals,
+                locals: HashMap::new(),
                 result_var,
                 params,
                 saved_state: None,
