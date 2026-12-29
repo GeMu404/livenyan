@@ -205,6 +205,10 @@ Diseño estable: **no** son bugs ni “hasta que haya 1:1”.
 | ADDDELIMITER | `ok` | Si la cadena no está vacía, añade el separador al final (**fuente primaria** calc.html) |
 | INDEXOFMENU | `ok` | Índice del texto en el menú, o -1 (**fuente primaria** calc.html) |
 | INPRIMARY | `ok` | TRUE si el componente está en 表 (`calc.html`) |
+| COPYMEM | `ok` | Copia var2 en var1 si tipo y tamaño coinciden (`calc.html`) |
+| HANTOZEN | `ok` | Semiancho ASCII → ancho completo (`calc.html`) |
+| ENCODEDATE / ENCODETIME | `ok` / `no confirmado` | Fecha+hora sumables como el manual; origen TDateTime 1899-12-30 |
+| STRINGTOARRAY | `ok` | Parte por salto o separador; vacío → una celda (`calc.html`) |
 | GETDISPLAYMODE | `ok` | Siempre 0 (**I10**) |
 | DB* | `ok` / `partial` | Subset en `src/db.rs` |
 | Resto unimpl | `unimpl` | `unimpl:func …` en `--trace` |

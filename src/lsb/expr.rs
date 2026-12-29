@@ -251,6 +251,35 @@ pub fn eval(lp: &LiveParser, env: &mut dyn Env) -> Value {
     last
 }
 
+fn han_to_zen(text: &str) -> String {
+    text.chars()
+        .map(|ch| match ch {
+            ' ' => '\u{3000}',
+            '\u{21}'..='\u{7e}' => char::from_u32(ch as u32 - 0x21 + 0xff01).unwrap_or(ch),
+            _ => ch,
+        })
+        .collect()
+}
+
+/// Días desde 1899-12-30, como TDateTime. **no confirmado** el origen exacto;
+/// EncodeDate+EncodeTime del manual solo exige que fecha y hora se sumen.
+fn encode_date(year: i64, month: i64, day: i64) -> f64 {
+    days_from_civil(year, month, day) as f64 - days_from_civil(1899, 12, 30) as f64
+}
+
+fn encode_time(hour: i64, min: i64, sec: i64) -> f64 {
+    (hour * 3600 + min * 60 + sec) as f64 / 86_400.0
+}
+
+fn days_from_civil(mut year: i64, month: i64, day: i64) -> i64 {
+    year -= i64::from(month <= 2);
+    let era = year.div_euclid(400);
+    let yoe = year.rem_euclid(400);
+    let doy = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
 fn var_name(raw: &[Param], i: usize) -> Option<&str> {
     match raw.get(i) {
         Some(Param::Var(n)) if !n.starts_with("____") => Some(n),
@@ -530,20 +559,53 @@ fn call_func(f: u8, a: &[Value], raw: &[Param], env: &mut dyn Env) -> Value {
             v => v.as_str(),
         }),
         Func::STRINGTOARRAY => {
-            let sep = if a.len() > 2 {
-                s(2)
+            let text = s(0);
+            let arr: Vec<Value> = if a.len() > 2 {
+                text.split(&s(2))
+                    .map(|p| Value::Str(p.to_string()))
+                    .collect()
             } else {
-                "\r\n".to_string()
+                // calc.html: sin separador, parte por salto de línea.
+                // Un salto final no añade otra celda. Vacío → una celda vacía.
+                let mut parts: Vec<Value> = if text.is_empty() {
+                    vec![Value::Str(String::new())]
+                } else {
+                    text.split('\n')
+                        .map(|p| Value::Str(p.strip_suffix('\r').unwrap_or(p).to_string()))
+                        .collect()
+                };
+                if !text.is_empty() && (text.ends_with('\n') || text.ends_with('\r')) {
+                    parts.pop();
+                }
+                parts
             };
-            let arr: Vec<Value> = s(0)
-                .split(sep.as_str())
-                .map(|p| Value::Str(p.to_string()))
-                .collect();
             if let Some(name) = var_name(raw, 1) {
                 env.set_var(name, Value::Array(arr.clone()));
             }
             Value::Int(arr.len() as i64)
         }
+        // calc.html: copia variable 2 en variable 1; mismo tipo y tamaño.
+        Func::COPYMEM => {
+            if let (Some(dst), Some(src)) = (var_name(raw, 0), var_name(raw, 1)) {
+                let from = env.get_var(src);
+                let to = env.get_var(dst);
+                let same_kind = std::mem::discriminant(&from) == std::mem::discriminant(&to)
+                    || matches!((&from, &to), (Value::Empty, _) | (_, Value::Empty));
+                let same_size = match (&from, &to) {
+                    (Value::Array(a), Value::Array(b)) => a.len() == b.len(),
+                    (Value::Array(_), _) | (_, Value::Array(_)) => false,
+                    _ => true,
+                };
+                if same_kind && same_size {
+                    env.set_var(dst, from);
+                }
+            }
+            Value::Empty
+        }
+        // calc.html:半角 → 全角. El ejemplo convierte dígitos y `!`.
+        Func::HANTOZEN => Value::Str(han_to_zen(&s(0))),
+        Func::ENCODEDATE => Value::Float(encode_date(n(0), n(1), n(2))),
+        Func::ENCODETIME => Value::Float(encode_time(n(0), n(1), n(2))),
         Func::ADDARRAY
         | Func::INSERTARRAY
         | Func::DELETEARRAY
@@ -919,5 +981,72 @@ mod tests {
         );
         let fixed = fix_str_sjis(&broken);
         assert_eq!(fixed, "あ", "broken={broken:?} codes={codes:?}");
+    }
+
+    #[test]
+    fn han_to_zen_matches_the_manual_example() {
+        assert_eq!(han_to_zen("今日は2月15日だ!"), "今日は２月１５日だ！");
+    }
+
+    #[test]
+    fn encode_date_and_time_add_like_the_manual() {
+        let date = encode_date(2002, 8, 10);
+        let time = encode_time(20, 10, 30);
+        assert!(date > 0.0);
+        assert!((time - (20.0 * 3600.0 + 10.0 * 60.0 + 30.0) / 86_400.0).abs() < 1e-12);
+        assert!(date + time > date);
+    }
+
+    #[test]
+    fn string_to_array_splits_newlines_and_keeps_one_empty_cell() {
+        let mut env = E(HashMap::new());
+        let split = LiveParser {
+            entries: vec![od(
+                op::FUNC,
+                "____arg",
+                Some(Func::STRINGTOARRAY),
+                vec![Param::Str("あい\nうえお".into()), Param::Var("S".into())],
+            )],
+        };
+        assert_eq!(eval(&split, &mut env), Value::Int(2));
+        assert_eq!(
+            env.0["S"],
+            Value::Array(vec![Value::Str("あい".into()), Value::Str("うえお".into())])
+        );
+        let empty = LiveParser {
+            entries: vec![od(
+                op::FUNC,
+                "____arg",
+                Some(Func::STRINGTOARRAY),
+                vec![Param::Str(String::new()), Param::Var("S".into())],
+            )],
+        };
+        assert_eq!(eval(&empty, &mut env), Value::Int(1));
+    }
+
+    #[test]
+    fn copy_mem_requires_the_same_array_size() {
+        let mut env = E(HashMap::new());
+        env.0.insert(
+            "n1".into(),
+            Value::Array(vec![Value::Int(0), Value::Int(0)]),
+        );
+        env.0.insert(
+            "n2".into(),
+            Value::Array(vec![Value::Int(2), Value::Int(3)]),
+        );
+        let copy = LiveParser {
+            entries: vec![od(
+                op::FUNC,
+                "____arg",
+                Some(Func::COPYMEM),
+                vec![Param::Var("n1".into()), Param::Var("n2".into())],
+            )],
+        };
+        eval(&copy, &mut env);
+        assert_eq!(
+            env.0["n1"],
+            Value::Array(vec![Value::Int(2), Value::Int(3)])
+        );
     }
 }
