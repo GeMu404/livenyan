@@ -1,6 +1,6 @@
 use super::{
-    FRect, ImageTextureCacheEntry, add_rect_to_bounds, default_language_selection, edit_key_code,
-    estimated_texture_bytes, gal_animation_frame, image_texture_cache_evictions,
+    FRect, ImageTextureCacheEntry, add_rect_to_bounds, default_language_selection, draw_alpha,
+    edit_key_code, estimated_texture_bytes, gal_animation_frame, image_texture_cache_evictions,
     inferred_mask_group, interpolation_group_key, is_toolbar_visible, menu_content_rows,
     menu_geometry, menu_geometry_with_width, menu_hit, menu_hit_rows, menu_scrollbar_geometry,
     motion_ignores_host_alpha, picture_present_floor, should_interpolate_gal, toolbar_contains,
@@ -17,6 +17,15 @@ fn motion_source_ignores_the_host_alpha() {
     assert!(motion_ignores_host_alpha("ACCION.LMT"));
     assert!(!motion_ignores_host_alpha("fondo.gal"));
     assert!(!motion_ignores_host_alpha("escena.lcm"));
+}
+
+#[test]
+fn alpha_256_to_511_is_additive() {
+    // graphic.html: 255 opaco, 0–254 mezcla, 256–511 aditivo.
+    assert_eq!(draw_alpha(255), (255, false));
+    assert_eq!(draw_alpha(128), (128, false));
+    assert_eq!(draw_alpha(256), (0, true));
+    assert_eq!(draw_alpha(511), (255, true));
 }
 
 #[test]

@@ -85,7 +85,7 @@ Ids: `src/lsb/names.rs`. Parse: `src/lsb/mod.rs`.
 | 13 | Flip | `partial` | 表/裏 + wipe | `FL_OUT`/`FL_STAY` según `graphic.html`. Padre `BACKSURFACE` nace en 裏. Targets vacío: `FL_STAY` intercambia superficies; `FL_OUT` superpone 裏. `Delete` borra 裏. Mensajes y sus padres no cambian de superficie si targets vacío (**I12**). FL_OUT sin Delete → `back`; **experimento** (H3) MESOFF/FACE→再生中: `SetProp VISIBLE=1` desarchiva. NONE/FADE; WHITE/BLACK/FLASH overlay (I7); resto fade (I6) | `graphic.html` / novel MESOFF. Pista de superficies: port Android livenyan y retrom; cerrado con el manual |
 | 14 | Calc | `ok` | Evaluar expresión | | |
 | 15–16 | VarNew / VarDel | `ok` | Vars + Scope | Scope 0\|3 → globals; 1\|2 locals | Reset conserva scope 3 |
-| 17–18 | GetProp / SetProp | `ok` | Props objeto | Missing SetProp = no-op LM | |
+| 17–18 | GetProp / SetProp | `ok` | Props objeto | Missing SetProp = no-op LM. `PR_ALPHA` 0–254 mezcla, 255 opaco, 256–511 aditivo (`graphic.html`). Intensidad aditiva `alpha-256`: **no confirmado** | |
 | 19 | ObjDel | `ok` | Borrar + cascada | `scrap_component` | |
 | 20 | TextIns | `ok` | Insertar texto TpWord | Plan Pending + plays | `<PG>` coalesce: `script.html` |
 | 21 | MovieStop | `ok` | Parar película | | |

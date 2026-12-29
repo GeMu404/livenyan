@@ -458,6 +458,25 @@ pub(super) fn motion_ignores_host_alpha(source: &str) -> bool {
     source.to_ascii_lowercase().ends_with(".lmt")
 }
 
+/// `graphic.html`: 255 opaco, 0–254 mezcla, 256–511 aditivo.
+/// La intensidad `alpha-256` cierra el rango de 256 valores: **no confirmado**.
+pub(super) fn draw_alpha(raw: i64) -> (u8, bool) {
+    if raw >= 256 {
+        ((raw - 256).clamp(0, 255) as u8, true)
+    } else {
+        (raw.clamp(0, 255) as u8, false)
+    }
+}
+
+fn apply_texture_alpha(texture: &mut Texture, alpha: u8, additive: bool) {
+    texture.set_blend_mode(if additive {
+        BlendMode::Add
+    } else {
+        BlendMode::Blend
+    });
+    texture.set_alpha_mod(alpha);
+}
+
 pub(super) fn gal_animation_frame(delays: &[u32], elapsed_ms: f64) -> Option<usize> {
     if delays.len() < 2 {
         return None;
@@ -540,6 +559,7 @@ fn draw_edit_text(
     font: Option<&mut TextRenderer>,
     o: &Obj,
     alpha: u8,
+    additive: bool,
     (x, y): (f64, f64),
     focused: bool,
     cfg: &Config,
@@ -580,7 +600,7 @@ fn draw_edit_text(
         }
     }
     if let Some((_, _, texture)) = gfx.texts.get_mut(&o.name) {
-        texture.set_alpha_mod(alpha);
+        apply_texture_alpha(texture, alpha, additive);
         let _ = canvas.copy(
             texture,
             None,
@@ -602,6 +622,7 @@ fn draw_caption_text(
     font: Option<&mut TextRenderer>,
     o: &Obj,
     alpha: u8,
+    additive: bool,
     (x, y): (f64, f64),
     (lw, _lh): (u32, u32),
     filter: ScaleMode,
@@ -703,7 +724,7 @@ fn draw_caption_text(
         }
     }
     if let Some((_, _, texture)) = gfx.texts.get_mut(&o.name) {
-        texture.set_alpha_mod(alpha);
+        apply_texture_alpha(texture, alpha, additive);
         let _ = canvas.copy(
             texture,
             None,
@@ -721,6 +742,7 @@ fn draw_message_text(
     font: Option<&mut TextRenderer>,
     o: &Obj,
     alpha: u8,
+    additive: bool,
     (x, y): (f64, f64),
     (lw, lh): (u32, u32),
     cfg: &Config,
@@ -839,7 +861,7 @@ fn draw_message_text(
         }
     }
     if let Some((_, _, texture)) = gfx.texts.get_mut(&o.name) {
-        texture.set_alpha_mod(alpha);
+        apply_texture_alpha(texture, alpha, additive);
         let _ = canvas.copy(
             texture,
             None,
@@ -883,10 +905,10 @@ pub(super) fn draw_scene(
         let (qx, qy) = vm.quake_draw_offset(&o.name);
         let (x, y) = (x0 + qx, y0 + qy);
         // SOURCE de moción: el manual ignora el ALPHA del host (graphic/interface/text.html).
-        let mut alpha = if motion_ignores_host_alpha(&o.str(Prop::SOURCE)) {
-            255
+        let (mut alpha, additive) = if motion_ignores_host_alpha(&o.str(Prop::SOURCE)) {
+            (255, false)
         } else {
-            o.int(Prop::ALPHA, 255).clamp(0, 255) as u8
+            draw_alpha(o.int(Prop::ALPHA, 255))
         };
         if let Some(factor) = vm.wipe_alpha_factor(&o.name) {
             alpha = (f64::from(alpha) * factor).round().clamp(0.0, 255.0) as u8;
@@ -1016,6 +1038,7 @@ pub(super) fn draw_scene(
                         font.as_deref_mut(),
                         o,
                         alpha,
+                        additive,
                         (x, y),
                         (lw, lh),
                         cfg,
@@ -1066,7 +1089,11 @@ pub(super) fn draw_scene(
                     continue;
                 };
                 let (iw, ih) = (*iw, *ih);
-                texture.set_alpha_mod(((alpha as u16 * sprite.alpha as u16) / 255) as u8);
+                apply_texture_alpha(
+                    texture,
+                    ((alpha as u16 * sprite.alpha as u16) / 255) as u8,
+                    additive,
+                );
                 let width = iw as f32 * sprite.scale_x;
                 let height = ih as f32 * sprite.scale_y;
                 if width > 0.0 && height > 0.0 {
@@ -1136,7 +1163,11 @@ pub(super) fn draw_scene(
                     }
                 }
                 if let Some((_, _, texture)) = gfx.texts.get_mut(&key) {
-                    texture.set_alpha_mod(((alpha as u16 * text.alpha as u16) / 255) as u8);
+                    apply_texture_alpha(
+                        texture,
+                        ((alpha as u16 * text.alpha as u16) / 255) as u8,
+                        additive,
+                    );
                     let _ = canvas.copy(
                         texture,
                         None,
@@ -1237,6 +1268,7 @@ pub(super) fn draw_scene(
                     && next_frame != current_frame;
                 let crossfade_safe = crossfade_active
                     && alpha == u8::MAX
+                    && !additive
                     && *gfx
                         .crossfade_safety
                         .entry(crossfade_key.clone())
@@ -1263,8 +1295,7 @@ pub(super) fn draw_scene(
                         texture.set_blend_mode(BlendMode::None);
                         texture.set_alpha_mod(u8::MAX);
                     } else {
-                        texture.set_blend_mode(BlendMode::Blend);
-                        texture.set_alpha_mod(alpha);
+                        apply_texture_alpha(texture, alpha, additive);
                     }
                     if o.kind == Kind::Tile {
                         let mut ty = 0.0;
@@ -1298,7 +1329,11 @@ pub(super) fn draw_scene(
                     };
                     if let Some((texture, _, _)) = gfx.images.get_mut(&next_key) {
                         texture.set_color_mod(brightness_rgb, brightness_rgb, brightness_rgb);
-                        texture.set_alpha_mod((f64::from(alpha) * progress).round() as u8);
+                        apply_texture_alpha(
+                            texture,
+                            (f64::from(alpha) * progress).round() as u8,
+                            additive,
+                        );
                         let _ = canvas.copy(texture, None, FRect::new(x as f32, y as f32, dw, dh));
                         texture.set_color_mod(255, 255, 255);
                     }
@@ -1427,7 +1462,7 @@ pub(super) fn draw_scene(
                     && let Some((texture, _, _)) = gfx.images.get_mut(key)
                     && let Some(part) = bar_part
                 {
-                    texture.set_alpha_mod(alpha);
+                    apply_texture_alpha(texture, alpha, additive);
                     let (bar_w, bar_h) = part.cell_size;
                     let source = part.source_rect(0);
                     let destination = if horizontal {
@@ -1473,7 +1508,7 @@ pub(super) fn draw_scene(
                     && let Some((texture, _, _)) = gfx.images.get_mut(key)
                     && let Some(part) = button_part
                 {
-                    texture.set_alpha_mod(alpha);
+                    apply_texture_alpha(texture, alpha, additive);
                     let states = (part.frames / 2).max(1);
                     let state = state.min(states - 1);
                     let second_state = if part.frames >= 2 {
@@ -1536,7 +1571,7 @@ pub(super) fn draw_scene(
                     && let Some((texture, _, _)) = gfx.images.get_mut(key)
                     && let Some(part) = thumb_part
                 {
-                    texture.set_alpha_mod(alpha);
+                    apply_texture_alpha(texture, alpha, additive);
                     let source = part.source_rect(state.min(part.frames - 1));
                     let source = sdl3::rect::Rect::new(source.0, source.1, source.2, source.3);
                     let (tw, th) = part.cell_size;
@@ -1593,9 +1628,14 @@ pub(super) fn draw_scene(
                     c[1],
                     c[2]
                 );
-                canvas.set_blend_mode(BlendMode::Blend);
+                canvas.set_blend_mode(if additive {
+                    BlendMode::Add
+                } else {
+                    BlendMode::Blend
+                });
                 canvas.set_draw_color(Color::RGBA(c[0], c[1], c[2], c[3]));
                 let _ = canvas.fill_rect(FRect::new(x as f32, y as f32, ow as f32, oh as f32));
+                canvas.set_blend_mode(BlendMode::Blend);
             }
             Kind::Menu if vm.prevmenus.contains_key(&o.name) => {
                 let pm = vm.prevmenus[&o.name].clone();
@@ -1628,7 +1668,7 @@ pub(super) fn draw_scene(
                         .filter(|key| gfx.images.contains_key(key))
                         .unwrap_or(key);
                     let (t, iw, ih) = gfx.images.get_mut(&frame_key).unwrap();
-                    t.set_alpha_mod(alpha);
+                    apply_texture_alpha(t, alpha, additive);
                     let _ = canvas.copy(
                         t,
                         None,
@@ -1656,6 +1696,7 @@ pub(super) fn draw_scene(
                     font.as_deref_mut(),
                     o,
                     alpha,
+                    additive,
                     (x, y),
                     (lw, lh),
                     cfg,
@@ -1672,6 +1713,7 @@ pub(super) fn draw_scene(
                     font.as_deref_mut(),
                     o,
                     alpha,
+                    additive,
                     (x, y),
                     (lw, lh),
                     filter,
@@ -1686,6 +1728,7 @@ pub(super) fn draw_scene(
                     font.as_deref_mut(),
                     o,
                     alpha,
+                    additive,
                     (x, y),
                     vm.active_edit_name() == Some(o.name.as_str()),
                     cfg,
@@ -1770,7 +1813,7 @@ pub(super) fn draw_scene(
                 };
                 drawn[di].rect = (x as f32, y as f32, dw, dh);
                 if let Some((texture, _, _, _, _)) = gfx.video_textures.get_mut(&o.name) {
-                    texture.set_alpha_mod(alpha);
+                    apply_texture_alpha(texture, alpha, additive);
                     let _ = canvas.copy(texture, None, FRect::new(x as f32, y as f32, dw, dh));
                 }
                 drawn[di].extra = format!("video frame {sequence}");
