@@ -337,6 +337,8 @@ pub struct Vm {
     pub opts: Options,
     pub events: Vec<Event>,
     selected_string: Value,
+    /// Puerto MIDI actual (`@MidiPort`, `calc.html`).
+    midi_port: String,
     active_component: String,
     hovered_object: Option<String>,
     /// Última posición lógica del ratón (-1,-1 = fuera).
@@ -750,6 +752,7 @@ impl Vm {
             opts,
             events: vec![],
             selected_string: Value::Str(String::new()),
+            midi_port: crate::midi::SOFTWARE_PORT.into(),
             active_component: String::new(),
             hovered_object: None,
             mouse: (-1.0, -1.0),
@@ -935,6 +938,13 @@ impl Vm {
     fn assign(&mut self, name: &str, v: Value) {
         if name == "@SelStr" {
             self.selected_string = v;
+            return;
+        }
+        if name == "@MidiPort" {
+            let port = v.as_str();
+            if port == crate::midi::SOFTWARE_PORT {
+                self.midi_port = port;
+            }
             return;
         }
         if name == "@Temp" {
@@ -2335,6 +2345,10 @@ impl Vm {
             "StatusSoundON" => Value::Bool(true),
             "StatusSEVolume" => self.lookup("SE音量").cloned().unwrap_or(Value::Int(1000)),
             "ステータスフルスクリーン" => Value::Bool(false),
+            // calc.html: puerto MIDI actual y lista de puertos. Un solo puerto
+            // de software (**interpretación livenyan**): no hay mapper Win32.
+            "@MidiPort" => Value::Str(self.midi_port.clone()),
+            "@MidiPorts" => Value::Array(vec![Value::Str(crate::midi::SOFTWARE_PORT.into())]),
             "ステータスディスプレイモード" | "ステータスMIDIポート" => {
                 Value::Int(0)
             }

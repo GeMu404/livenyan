@@ -2402,6 +2402,26 @@ fn call_params_are_read_from_paramstr() {
 }
 
 #[test]
+fn midi_port_system_variables_expose_the_software_port() {
+    let mut vm = fixture_vm();
+    assert_eq!(
+        vm.system_var("@MidiPort"),
+        Some(Value::Str(crate::midi::SOFTWARE_PORT.into()))
+    );
+    assert_eq!(
+        vm.system_var("@MidiPorts"),
+        Some(Value::Array(vec![Value::Str(
+            crate::midi::SOFTWARE_PORT.into()
+        )]))
+    );
+    vm.assign("@MidiPort", Value::Str("otro".into()));
+    assert_eq!(
+        vm.system_var("@MidiPort"),
+        Some(Value::Str(crate::midi::SOFTWARE_PORT.into()))
+    );
+}
+
+#[test]
 fn mouse_and_key_edges_are_system_variables() {
     let mut vm = fixture_vm();
     vm.set_mouse_button(false, true);

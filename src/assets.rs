@@ -68,8 +68,10 @@ pub struct Assets {
 }
 
 pub const IMAGE_EXTS: &[&str] = &[".gal", ".png", ".jpg", ".bmp"];
-pub const SOUND_EXTS: &[&str] = &[".ogg", ".wav"];
-pub const ALL_EXTS: &[&str] = &[".gal", ".png", ".jpg", ".bmp", ".ogg", ".wav", ".lsb"];
+pub const SOUND_EXTS: &[&str] = &[".ogg", ".wav", ".mid", ".midi"];
+pub const ALL_EXTS: &[&str] = &[
+    ".gal", ".png", ".jpg", ".bmp", ".ogg", ".wav", ".mid", ".midi", ".lsb",
+];
 
 fn ext(name: &str) -> String {
     name.rsplit('.').next().unwrap_or("").to_ascii_lowercase()
@@ -102,6 +104,9 @@ pub fn decode(data: &GameData, name: &str) -> Asset {
             .map(|p| Asset::Sound(Arc::new(p)))
             .unwrap_or_else(fail),
         "ogg" => decode_ogg(&raw)
+            .map(|p| Asset::Sound(Arc::new(p)))
+            .unwrap_or_else(fail),
+        "mid" | "midi" => crate::midi::decode(&raw)
             .map(|p| Asset::Sound(Arc::new(p)))
             .unwrap_or_else(fail),
         "lsb" => match Lsb::parse(name, &raw) {

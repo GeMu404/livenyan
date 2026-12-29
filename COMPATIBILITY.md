@@ -102,7 +102,7 @@ Ids: `src/lsb/names.rs`. Parse: `src/lsb/mod.rs`.
 | 38–39 | GameSave / GameLoad | `ok` | Save slots | Snapshot de globals (con arrays), escena, cabinets, pila y grupos `PushVar`. Slots `NySave103` siguen cargando | `file.html` 現在の状態 |
 | 40 | PCReset | `ok` | PC → Page; AllClear = stack | `step_pc_reset` | **fuente primaria** `sequence.html`「PCリセット」 |
 | 41 | Reset | `ok` / `no confirmado` | Wipe escena + vars (≠ status) + stack → Page | `step_reset`; status = scope 3. Conserva el búfer `PushVar` (manual calla; pista livemaker_player) | **fuente primaria** `sequence.html`「リセット」 |
-| 42 | Sound | `ok` | Audio canal | Cada canal conserva su volumen; `PR_VOLUME` 0–1000 y `PR_PAN`/`BALANCE` −10000–10000 (`media.html`). Curva de pan lineal: **no confirmado** | SDL3 |
+| 42 | Sound | `ok` / `partial` | Audio canal | Cada canal conserva su volumen; `PR_VOLUME` 0–1000 y `PR_PAN`/`BALANCE` −10000–10000 (`media.html`). Curva de pan lineal: **no confirmado**. MIDI (`.mid`/`.midi`) se sintetiza a PCM (**I16**); `tutorial01.html` lista MIDI entre los sonidos | SDL3 |
 | 43 | EditNew | `ok` | Edit | | |
 | 44 | MemoNew | `placeholder` | Memo | Objeto vacío | |
 | 45 | Terminate | `ok` | Fin programa | `State::Ended` | |
@@ -168,6 +168,7 @@ Diseño estable: **no** son bugs ni “hasta que haya 1:1”.
 | I13 | Present al cambiar de escena | El cuadro anterior se queda hasta que decodifica cada imagen nueva (mapa, countdown, overlays) | Se presenta cuando está lista la banda de la imagen de fondo: prioridad mínima + 32. Menús y overlays entran en los frames siguientes | Un clic del mapa de escenas dispara la carga del clip y de toda la UI; esperar a todo deja la escena vieja en pantalla |
 | I14 | Texto de contorno al agrandar | Raster a `FONTHEIGHT` y estirar el framebuffer | El target de escena es el letterbox en píxeles. El texto de contorno se rasteriza a ese tamaño y se copia en coords lógicas (el estirado queda 1:1). `.lft` no se agranda. `scale_filter=native` se queda a 1×. SaveScreen baja el target a lógico con nearest | `text.html` (`フォントの高さ`). Ume/TTF se ve suave en ventana grande; Native deja un solo escalado externo |
 | I15 | Idle tras clic | El idle del cuadro sondea `@RClick` al volver el handler | Si el idle del inicio del frame no corrió porque había un evento, se dispara otra vez antes de borrar el flanco | Sin eso el menú de botón derecho abre y el mismo clic avanza el texto. Pista: port Android de livenyan |
+| I16 | MIDI | Mapper Win32 / DLS del sistema | Sintetizador propio (seno + ruido en el canal 10). `@MidiPort` / `@MidiPorts` exponen un solo puerto `livenyan` | Linux no tiene el mapper ni `gm.dls`. El timbre no es el de Windows |
 
 ## Huecos / temporales (ejecución posible, deuda o duda)
 
@@ -231,6 +232,7 @@ Diseño estable: **no** son bugs ni “hasta que haya 1:1”.
 ### Se puede avanzar con manual + fixtures
 
 - Wipes geométricos reales (blinds/scroll) o dejar I6.
+- Banco GM/SF2 para MIDI, o dejar I16.
 - VFS `mem:` / `save:` + encoder GAL (SaveScreen).
 - Fixtures sintéticos extra; ampliar tabla con nuevos `unimpl:`.
 
