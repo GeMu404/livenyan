@@ -22,17 +22,19 @@ impl Vm {
             .get(&Prop::SOURCE)
             .map(|v| v.as_str())
             .unwrap_or_default();
-        let movie = if kind == CmdType::Cinema {
+        let wants_movie = kind == CmdType::Cinema
+            || src.to_ascii_lowercase().ends_with(".lcm")
+            || src.to_ascii_lowercase().ends_with(".lmt");
+        let movie = if wants_movie {
             match self.load_lcm_movie(&src) {
                 Ok(Some(movie)) => Some(movie),
-                Ok(None) => {
-                    log::warn!(
-                        "Cinema {name:?}: no LiveCinema .lcm for source {src:?} (missing or not .lcm)"
-                    );
+                Ok(None) if kind == CmdType::Cinema => {
+                    log::warn!("Cinema {name:?}: no LiveCinema .lcm/.lmt for source {src:?}");
                     None
                 }
+                Ok(None) => None,
                 Err(e) => {
-                    log::warn!("Cinema {name:?}: cannot load movie: {e}");
+                    log::warn!("{name:?}: cannot load movie: {e}");
                     None
                 }
             }
@@ -194,7 +196,9 @@ impl Vm {
         // Después de create: ObjDel deja el slot en Gone y watch_anim no
         // encuentra objeto. Si corre antes, el GAL nuevo nace sin anim y
         // se queda en el frame 0 (las preview de PrevMenu no pasan por aquí).
-        if matches!(kind, CmdType::ImgNew | CmdType::Button | CmdType::MapImgNew) && !src.is_empty()
+        if matches!(kind, CmdType::ImgNew | CmdType::Button | CmdType::MapImgNew)
+            && !src.is_empty()
+            && movie.is_none()
         {
             self.watch_anim(&name, &src);
         }

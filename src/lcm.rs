@@ -272,9 +272,10 @@ pub fn parse(bytes: &[u8]) -> Result<Movie, String> {
         .ok()
         .and_then(|text| text.parse::<u32>().ok())
         .ok_or("invalid LCM version")?;
-    if signature != b"LiveCinema" || !(108..=112).contains(&version) {
+    if (signature != b"LiveCinema" && signature != b"LiveMotion") || !(108..=112).contains(&version)
+    {
         return Err(format!(
-            "unsupported LCM version {version} (supported: 108-112)"
+            "unsupported LCM/LMT version {version} (supported: 108-112)"
         ));
     }
     let width = r.int()?;
@@ -945,6 +946,15 @@ mod tests {
     }
 
     #[test]
+    fn parses_livemotion_with_the_same_track_layout() {
+        let mut bytes = simple_movie();
+        bytes[..10].copy_from_slice(b"LiveMotion");
+        let movie = parse(&bytes).unwrap();
+        assert_eq!(movie.clips.len(), 1);
+        assert_eq!(movie.sprites_at(0.0).len(), 1);
+    }
+
+    #[test]
     fn parses_and_samples_simple_image_movie() {
         let movie = parse(&simple_movie()).unwrap();
         assert_eq!(
@@ -1198,12 +1208,12 @@ mod tests {
         assert!(
             parse(b"LiveCinema107")
                 .unwrap_err()
-                .contains("unsupported LCM version")
+                .contains("unsupported LCM/LMT version")
         );
         assert!(
             parse(b"LiveCinema113")
                 .unwrap_err()
-                .contains("unsupported LCM version")
+                .contains("unsupported LCM/LMT version")
         );
     }
 }

@@ -90,7 +90,7 @@ Ids: `src/lsb/names.rs`. Parse: `src/lsb/mod.rs`.
 | 20 | TextIns | `ok` | Insertar texto TpWord | Plan Pending + plays | `<PG>` coalesce: `script.html` |
 | 21 | MovieStop | `ok` | Parar película | | |
 | 22 | ClrHist | `ok` | Limpiar historial | | |
-| 23 | Cinema | `partial` / `no confirmado` | LiveCinema | LCM de imágenes: cada clip dura lo que marca el archivo (60 fps). `CHANGECG … REPEAT` no rebobina al primer clip: los anteriores se ven una vez y el último GAL sigue con las duraciones del propio archivo. Un LCM de texto sí repite la línea entera. Predecesor hacia adelante y sonidos en `(after, through]`. Sin LCM usable, placeholder en ms | `graphic.html` PR_REPEAT; **experimento** test2, clip = un ciclo del GAL. Pistas LCM: livemaker_player `lcm.md` / `cinema.md` |
+| 23 | Cinema | `partial` / `no confirmado` | LiveCinema / LiveMotion | LCM/LMT de imágenes: cada clip dura lo que marca el archivo (60 fps). `CHANGECG … REPEAT` no rebobina al primer clip: los anteriores se ven una vez y el último GAL sigue con las duraciones del propio archivo. Un LCM de texto sí repite la línea entera. Predecesor hacia adelante y sonidos en `(after, through]`. `.lmt` usa el mismo layout (`graphic.html` SOURCE de moción). Sin archivo usable, placeholder en ms | `graphic.html` PR_REPEAT / SOURCE; **experimento** test2. Pistas: livemaker_player `lcm.md` / `lmt.md` / `cinema.md` |
 | 24 | Caption | `ok` | Caption | | |
 | 25–26 | Menu / MenuClose | `ok` / `partial` | Menús | El script sigue tras el comando (SetCheck, Flip). El menú queda modal hasta cerrarlo; el clic dispara ONSELECT en el acto | interface.html |
 | 27 | Comment | `ok` | Ignorar | | |
@@ -188,7 +188,7 @@ Diseño estable: **no** son bugs ni “hasta que haya 1:1”.
 | W12 | LFT U+0020 / TTF | Síntesis / Noto | inventado + I3 | |
 | W13–W15 | *(cerrado → I8/I9)* | — | — | — |
 | W16 | SYSMENU* | Solo ONNOTIFY | inventado | Trace novel system |
-| W17 | WP_* ids | Orden graphic.html | no confirmado | Dump ids |
+| W17 | WP_* ids | Orden graphic.html | no confirmado | Dump ids. Pista livemaker_player: WHITE/BLACK/FLASH = 12/13/14, igual que la tabla |
 
 ---
 
