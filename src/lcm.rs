@@ -1,4 +1,4 @@
-//! Lector y muestreo de pistas de imagen, texto y sonido de LiveCinema 108-112.
+//! Lector y muestreo de pistas de imagen, texto y sonido de LiveCinema 108-113.
 
 use encoding_rs::SHIFT_JIS;
 
@@ -34,6 +34,9 @@ pub struct Track {
     /// Campo de tiempo del clip, leído del LCM y aún no usado por el reloj.
     pub period: u32,
     pub flags: [bool; 3],
+    /// Nombre del clip. v113 lo guarda tras la cabecera común; 108–112 queda vacío.
+    /// `script.html`: Get/SetCinemaProp piden ese nombre.
+    pub name: String,
     pub content: TrackContent,
 }
 
@@ -212,16 +215,29 @@ fn common_header(
         return false;
     }
     let _ = tracks;
-    let header_size = if is_sound {
-        28
-    } else if version < 112 {
-        139
-    } else {
-        163
+    let mut payload = match at.checked_add(28) {
+        Some(payload) => payload,
+        None => return false,
     };
-    let Some(payload) = at.checked_add(header_size) else {
-        return false;
-    };
+    if version >= 113 {
+        let Some(length_bytes) = bytes.get(payload..payload + 4) else {
+            return false;
+        };
+        let length = i32::from_le_bytes(length_bytes.try_into().unwrap());
+        if !(0..=4096).contains(&length) {
+            return false;
+        }
+        payload = match payload.checked_add(4 + length as usize) {
+            Some(payload) => payload,
+            None => return false,
+        };
+    }
+    if !is_sound {
+        payload = match payload.checked_add(if version < 112 { 111 } else { 135 }) {
+            Some(payload) => payload,
+            None => return false,
+        };
+    }
     let Some(length_bytes) = bytes.get(payload..payload + 4) else {
         return false;
     };
@@ -272,10 +288,10 @@ pub fn parse(bytes: &[u8]) -> Result<Movie, String> {
         .ok()
         .and_then(|text| text.parse::<u32>().ok())
         .ok_or("invalid LCM version")?;
-    if (signature != b"LiveCinema" && signature != b"LiveMotion") || !(108..=112).contains(&version)
+    if (signature != b"LiveCinema" && signature != b"LiveMotion") || !(108..=113).contains(&version)
     {
         return Err(format!(
-            "unsupported LCM/LMT version {version} (supported: 108-112)"
+            "unsupported LCM/LMT version {version} (supported: 108-113)"
         ));
     }
     let width = r.int()?;
@@ -318,6 +334,12 @@ pub fn parse(bytes: &[u8]) -> Result<Movie, String> {
         let _clip_parameter = r.int()?;
         // Flags de clip: leídos. La semántica no está en el manual que tenemos.
         let flags = [r.flag()?, r.flag()?, r.flag()?];
+        // v113: nombre del clip tras la cabecera común. Pista livemaker_player lcm.md.
+        let name = if version >= 113 {
+            r.string()?
+        } else {
+            String::new()
+        };
         if !(1..=MAX_FRAMES as i32).contains(&duration)
             || !(0..=MAX_FRAMES as i32).contains(&period)
         {
@@ -352,6 +374,7 @@ pub fn parse(bytes: &[u8]) -> Result<Movie, String> {
                 opacity_end: 255,
                 period: period as u32,
                 flags,
+                name,
                 content: TrackContent::Sound {
                     source,
                     volume_start,
@@ -380,6 +403,7 @@ pub fn parse(bytes: &[u8]) -> Result<Movie, String> {
                 opacity_end: 255,
                 period: period as u32,
                 flags,
+                name,
                 content: TrackContent::Opaque,
             });
             if index + 1 < count as usize {
@@ -476,6 +500,7 @@ pub fn parse(bytes: &[u8]) -> Result<Movie, String> {
             opacity_end,
             period: period as u32,
             flags,
+            name,
             content,
         });
         if is_text && index + 1 < count as usize {
@@ -1060,6 +1085,7 @@ mod tests {
             opacity_end: 255,
             period: dur,
             flags: [false, false, false],
+            name: String::new(),
             content: TrackContent::Image(name.into()),
         };
         let movie = Movie {
@@ -1187,6 +1213,7 @@ mod tests {
                 opacity_end: 255,
                 period: 0,
                 flags: [false, false, false],
+                name: String::new(),
                 content: TrackContent::Sound {
                     source: "click.wav".into(),
                     volume_start: 800,
@@ -1211,9 +1238,23 @@ mod tests {
                 .contains("unsupported LCM/LMT version")
         );
         assert!(
-            parse(b"LiveCinema113")
+            parse(b"LiveCinema114")
                 .unwrap_err()
                 .contains("unsupported LCM/LMT version")
         );
+    }
+
+    #[test]
+    fn parses_v113_clip_name_after_the_common_header() {
+        let mut bytes = simple_movie();
+        bytes[10..13].copy_from_slice(b"113");
+        let name = b"chara";
+        let mut named = bytes[..70].to_vec();
+        push_i32(&mut named, name.len() as i32);
+        named.extend_from_slice(name);
+        named.extend_from_slice(&bytes[70..]);
+        let movie = parse(&named).unwrap();
+        assert_eq!(movie.clips[0].name, "chara");
+        assert_eq!(movie.sprites_at(0.0)[0].media, "image.gal");
     }
 }

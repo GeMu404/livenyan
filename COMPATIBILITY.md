@@ -219,7 +219,7 @@ Diseño estable: **no** son bugs ni “hasta que haya 1:1”.
 | SELECT* / EXTRACTFILE / IME / ALERT | `noop` | Sin UI de host: FALSE + warn |
 | STRINGTOARRAY | `ok` | Parte por salto o separador; vacío → una celda (`calc.html`) |
 | SETARRAY / GETARRAYSIZE | `ok` | SetArray fija tamaños, también 2D. GetArraySize sin dim = celdas; dim 0 = último índice (`calc.html`) |
-| PUSHVAR / POPVAR | `ok` / `no confirmado` | Args → nombres; copia visible; falta el nombre, se omite; grupo vacío también se apila. Pop reconsulta el ámbito; pila vacía TRUE. Manual calla; pista livemaker_player `18791C`/`187A30` |
+| GETCINEMAPROP / SETCINEMAPROP | `partial` / `no confirmado` | Clip con nombre (`script.html`). Solo `COP_SOURCE` (`calc.html`). El número 65 es pista livemaker_player. El nombre del clip está en LCM/LMT v113 |
 | ADDARRAY / INSERTARRAY / DELETEARRAY / TRIMARRAY | `ok` | Concatenan o recortan 1D según los ejemplos de `calc.html` |
 | GETDISPLAYMODE | `ok` | Siempre 0 (**I10**) |
 | DB* | `ok` / `partial` | Subset en `src/db.rs` |

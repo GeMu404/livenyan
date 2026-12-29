@@ -990,6 +990,7 @@ mod tests {
             opacity_end: 0,
             period: 0,
             flags: [false, false, false],
+            name: String::new(),
             content: crate::lcm::TrackContent::Text {
                 value: value.to_string(),
                 font_height: 24,
@@ -1122,6 +1123,7 @@ mod tests {
             opacity_end: 255,
             period: dur,
             flags: [false, false, false],
+            name: String::new(),
             content: TrackContent::Image(name.into()),
         };
         let frame = 1000.0 / 60.0;

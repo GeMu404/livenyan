@@ -353,6 +353,62 @@ impl Env for Vm {
                     Value::Bool(true)
                 }
             }
+            // calc.html GetCinemaProp(componente, clip, COP_*). script.html: el clip
+            // necesita nombre. COP_SOURCE = 65: pista livemaker_player → **no confirmado**.
+            Func::GETCINEMAPROP => {
+                let prop = a.get(2).map(Value::as_int).unwrap_or(-1);
+                if prop != 65 {
+                    self.warn_once(
+                        "GetCinemaProp",
+                        "GetCinemaProp: only COP_SOURCE is implemented",
+                    );
+                    return Some(Value::Empty);
+                }
+                let source = self.cinema(&s(0)).and_then(|playback| {
+                    playback
+                        .movie
+                        .clips
+                        .iter()
+                        .find(|clip| clip.name == s(1))
+                        .and_then(|clip| match &clip.content {
+                            crate::lcm::TrackContent::Image(source)
+                            | crate::lcm::TrackContent::Sound { source, .. } => {
+                                Some(source.clone())
+                            }
+                            _ => None,
+                        })
+                });
+                Value::Str(source.unwrap_or_default())
+            }
+            Func::SETCINEMAPROP => {
+                let prop = a.get(2).map(Value::as_int).unwrap_or(-1);
+                if prop != 65 {
+                    self.warn_once(
+                        "SetCinemaProp",
+                        "SetCinemaProp: only COP_SOURCE is implemented",
+                    );
+                    return Some(Value::Empty);
+                }
+                let component = s(0);
+                let clip_name = s(1);
+                let source = s(3);
+                let resolved = self
+                    .assets
+                    .data()
+                    .resolve(&source, crate::assets::IMAGE_EXTS)
+                    .unwrap_or(source);
+                self.assets.request(&resolved);
+                if let Some(playback) = self.cinema_mut(&component)
+                    && let Some(clip) = playback
+                        .movie
+                        .clips
+                        .iter_mut()
+                        .find(|clip| clip.name == clip_name)
+                {
+                    clip.content = crate::lcm::TrackContent::Image(resolved);
+                }
+                Value::Empty
+            }
             // Sin diálogo/IME de host: FALSE honesto, como SetWallPaper.
             Func::SELECTOPENFILE
             | Func::SELECTSAVEFILE
@@ -496,6 +552,9 @@ fn copy_file(vm: &mut Vm, src: &str, dst: &str) -> bool {
 /// (pista livemaker_player NativeKinds) → **no confirmado**.
 fn named_const(name: &str) -> Option<Value> {
     Some(Value::Int(match name {
+        // COP_SOURCE: calc.html nombra la constante; el número 65 es pista
+        // livemaker_player → **no confirmado**.
+        "COP_SOURCE" => 65,
         "PT_INT" => 1,
         "PT_FLOAT" => 2,
         "PT_BOOL" => 3,

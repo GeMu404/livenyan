@@ -2004,6 +2004,73 @@ fn get_var_type_reports_param_type_codes() {
 }
 
 #[test]
+fn cinema_prop_reads_and_writes_a_named_clip_source() {
+    let mut vm = fixture_vm();
+    vm.start_lcm_movie(
+        "cinema",
+        crate::lcm::Movie {
+            width: 8,
+            height: 8,
+            duration_frames: 2,
+            clips: vec![crate::lcm::Track {
+                previous: None,
+                start: 0,
+                duration: 2,
+                order: 0,
+                pivot: [0, 0],
+                position_start: [0, 0],
+                position_end: [0, 0],
+                position_curve: [0, 0],
+                scale_x: [1.0, 1.0],
+                scale_y: [1.0, 1.0],
+                scale_curve: [0, 0],
+                opacity_start: 255,
+                opacity_end: 255,
+                period: 2,
+                flags: [false, false, false],
+                name: "chara".into(),
+                content: crate::lcm::TrackContent::Image("old.gal".into()),
+            }],
+        },
+    );
+    assert_eq!(vm.get_var("COP_SOURCE"), Value::Int(65));
+    assert_eq!(
+        vm.call_engine(
+            Func::GETCINEMAPROP,
+            &[
+                Value::Str("cinema".into()),
+                Value::Str("chara".into()),
+                Value::Int(65),
+            ],
+            &[],
+        ),
+        Some(Value::Str("old.gal".into()))
+    );
+    vm.call_engine(
+        Func::SETCINEMAPROP,
+        &[
+            Value::Str("cinema".into()),
+            Value::Str("chara".into()),
+            Value::Int(65),
+            Value::Str("bg.gal".into()),
+        ],
+        &[],
+    );
+    assert_eq!(
+        vm.call_engine(
+            Func::GETCINEMAPROP,
+            &[
+                Value::Str("cinema".into()),
+                Value::Str("chara".into()),
+                Value::Int(65),
+            ],
+            &[],
+        ),
+        Some(Value::Str("bg.gal".into()))
+    );
+}
+
+#[test]
 fn list_save_caption_enumerates_written_slots() {
     let mut vm = fixture_vm();
     let temp = std::env::temp_dir().join("livenyan_list_save_caption");
