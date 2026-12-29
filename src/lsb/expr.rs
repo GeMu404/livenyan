@@ -384,7 +384,11 @@ fn array_product(sizes: &[usize]) -> Option<usize> {
     if sizes.len() > ARRAY_DIM_LIMIT {
         return None;
     }
-    sizes.iter().try_fold(1usize, |n, &s| n.checked_mul(s))
+    // Un 0 al final deja el producto en 0; el tope mira cada paso, porque
+    // `resize_array` igual reserva las dimensiones de delante.
+    sizes.iter().try_fold(1usize, |n, &s| {
+        n.checked_mul(s).filter(|&p| p <= ARRAY_CELL_LIMIT)
+    })
 }
 
 fn resize_array(old: &Value, sizes: &[usize]) -> Value {
@@ -850,7 +854,7 @@ fn call_func(f: u8, a: &[Value], raw: &[Param], env: &mut dyn Env) -> Value {
                 .map(|v| v.as_int().clamp(0, 1_000_000) as usize)
                 .collect();
             match array_product(&sizes) {
-                Some(n) if n <= ARRAY_CELL_LIMIT => {
+                Some(_) => {
                     let current = env.get_var(name);
                     env.set_var(name, resize_array(&current, &sizes));
                 }
@@ -1408,6 +1412,21 @@ mod tests {
             )],
         };
         eval(&set, &mut env);
+        assert_eq!(env.0["n"], Value::Int(3));
+        let trailing_zero = LiveParser {
+            entries: vec![od(
+                op::FUNC,
+                "____arg",
+                Some(Func::SETARRAY),
+                vec![
+                    Param::Var("n".into()),
+                    Param::Int(1_000_000),
+                    Param::Int(1_000_000),
+                    Param::Int(0),
+                ],
+            )],
+        };
+        eval(&trailing_zero, &mut env);
         assert_eq!(env.0["n"], Value::Int(3));
     }
 
