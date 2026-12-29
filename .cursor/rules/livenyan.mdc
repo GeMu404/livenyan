@@ -37,6 +37,7 @@ Seguir [`CONTRIBUTING.md`](CONTRIBUTING.md): commits en español, imperativo, `�
 ## Tokens y herramientas
 
 - Respuestas cortas; no rellenar con contexto obvio.
+- Índice primero: `tools/agente/livenyan-rs.py` (`where`, `outline`, `slice`, `refs`), `tools/agente/livenyan-manual.py` (`find`, `slice`), `tools/agente/livenyan-compat.py` (`find`). Si el comando responde, no abras el archivo entero ni recorras el árbol.
 - Antes de comandos o escaneos costosos en tokens (diffs grandes, `rg`/`find` amplios, leer archivos enormes, logs largos, dumps): **preguntar**.
 - Preferir búsquedas acotadas y lecturas parciales.
 - Si algo no está claro: **parar y preguntar**; no asumir.
