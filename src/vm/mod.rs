@@ -164,6 +164,8 @@ pub struct CinemaPlayback {
     pub repeat: bool,
     /// Último frame cuyos sonidos ya se dispararon. `-1` = aún no empezó.
     pub last_sound_frame: i32,
+    /// Instante en que `PR_PAUSED` / `PR_ANIPAUSED` congeló el reloj.
+    pub paused_at: Option<f64>,
 }
 
 #[derive(Debug, Clone)]
@@ -248,6 +250,7 @@ pub(crate) fn resolve_system_sound(
 
 impl CinemaPlayback {
     pub fn playhead_ms(&self, now: f64) -> f64 {
+        let now = self.paused_at.unwrap_or(now);
         let elapsed = (now - self.started_at).max(0.0);
         // REPEAT de un cine de imágenes no rebobina los clips ya vistos.
         // El último GAL se queda y su ciclo (duración del clip) vuelve a empezar.
@@ -266,6 +269,21 @@ impl CinemaPlayback {
             elapsed.rem_euclid(self.duration_ms)
         } else {
             elapsed
+        }
+    }
+
+    /// Congela o reanuda el reloj. `graphic.html`: PAUSED para el componente;
+    /// ANIPAUSED para la moción.
+    pub fn apply_pause(&mut self, paused: bool, now: f64) -> f64 {
+        if paused {
+            self.paused_at.get_or_insert(now);
+            0.0
+        } else if let Some(at) = self.paused_at.take() {
+            let dt = (now - at).max(0.0);
+            self.started_at += dt;
+            dt
+        } else {
+            0.0
         }
     }
 

@@ -609,7 +609,9 @@ impl Vm {
             let Some(o) = self.scene.get(&n) else {
                 continue;
             };
-            let paused = o.get(Prop::PAUSED).is_some_and(|v| v.truthy());
+            // graphic.html: PAUSED para el componente; ANIPAUSED para la moción.
+            let paused = o.get(Prop::PAUSED).is_some_and(|v| v.truthy())
+                || o.get(Prop::ANIPAUSED).is_some_and(|v| v.truthy());
             let repeat = o.get(Prop::REPEAT).is_some_and(|v| v.truthy());
             let Some(anim) = o.anim.clone() else {
                 continue;
@@ -676,18 +678,24 @@ impl Vm {
     }
 
     pub(crate) fn update_cinemas(&mut self) {
+        self.pause_cinemas();
         self.emit_cinema_sounds();
         let done = self
             .one_shot_cinemas()
             .into_iter()
             .filter(|name| {
-                matches!(
-                    self.clocks.get(name),
-                    Some(Clock::Cinema {
-                        until: Some(until),
-                        ..
-                    }) if *until <= self.now || self.skip
-                )
+                let paused = self.scene.get(name).is_some_and(|o| {
+                    o.get(Prop::PAUSED).is_some_and(Value::truthy)
+                        || o.get(Prop::ANIPAUSED).is_some_and(Value::truthy)
+                });
+                !paused
+                    && matches!(
+                        self.clocks.get(name),
+                        Some(Clock::Cinema {
+                            until: Some(until),
+                            ..
+                        }) if *until <= self.now || self.skip
+                    )
             })
             .collect::<Vec<_>>();
         for n in done {
@@ -705,6 +713,29 @@ impl Vm {
                 o.props.insert(Prop::PLAYING, Value::Bool(false));
             }
             self.fire(&n, Prop::ONPLAYEND, vec![]);
+        }
+    }
+
+    fn pause_cinemas(&mut self) {
+        let names = self.cinema_names();
+        let now = self.now;
+        for name in names {
+            let paused = self.scene.get(&name).is_some_and(|o| {
+                o.get(Prop::PAUSED).is_some_and(Value::truthy)
+                    || o.get(Prop::ANIPAUSED).is_some_and(Value::truthy)
+            });
+            if let Some(Clock::Cinema {
+                movie: Some(playback),
+                until,
+            }) = self.clocks.get_mut(&name)
+            {
+                let dt = playback.apply_pause(paused, now);
+                if dt > 0.0
+                    && let Some(until) = until
+                {
+                    *until += dt;
+                }
+            }
         }
     }
 
@@ -757,10 +788,10 @@ impl Vm {
     pub(crate) fn update_videos(&mut self) {
         let names = self.video_names();
         for name in names {
-            let paused = self
-                .scene
-                .get(&name)
-                .is_some_and(|o| o.get(Prop::PAUSED).is_some_and(Value::truthy));
+            let paused = self.scene.get(&name).is_some_and(|o| {
+                o.get(Prop::PAUSED).is_some_and(Value::truthy)
+                    || o.get(Prop::ANIPAUSED).is_some_and(Value::truthy)
+            });
             let now = self.now;
             let Some(Clock::Video(playback)) = self.clocks.get_mut(&name) else {
                 continue;
@@ -921,6 +952,7 @@ impl Vm {
                     duration_ms,
                     repeat,
                     last_sound_frame: -1,
+                    paused_at: None,
                 }),
             },
         );
@@ -1139,8 +1171,14 @@ mod tests {
             duration_ms: 160.0 * frame,
             repeat: true,
             last_sound_frame: -1,
+            paused_at: None,
         };
         assert_eq!(playback.sprites_at(10.0)[0].media, "a.gal");
+        let mut paused = playback.clone();
+        paused.apply_pause(true, 10.0);
+        assert_eq!(paused.sprites_at(80.0)[0].media, "a.gal");
+        paused.apply_pause(false, 80.0);
+        assert_eq!(paused.sprites_at(80.0)[0].media, "a.gal");
         let late = 96.0 * frame + 64.0 * frame * 2.0 + 10.0;
         let sprite = &playback.sprites_at(late)[0];
         assert_eq!(sprite.media, "b.gal");
