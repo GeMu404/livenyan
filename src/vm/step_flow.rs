@@ -400,6 +400,7 @@ impl Vm {
     /// Reset: borra componentes, variables (salvo status/scope 3) y stack; salta a `Page`.
     ///
     /// **fuente primaria:** `docs/livenovel/sequence.html`「リセット」.
+    /// El búfer `PushVar` se conserva (manual calla; pista livemaker_player → **no confirmado**).
     pub(crate) fn step_reset(&mut self, c: &Command, detail: &mut String) -> bool {
         let p = c.page().cloned().unwrap_or_default();
         *detail = format!("-> {}:{}", p.page, p.label);

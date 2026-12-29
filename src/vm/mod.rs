@@ -373,6 +373,9 @@ pub struct Vm {
     history: VecDeque<HistoryEntry>,
     history_formats: HashMap<String, String>,
     cabinets: HashMap<String, Vec<crate::scene::Obj>>,
+    /// Grupos de `PushVar`. Independiente de la pila de Call. El manual calla;
+    /// pista livemaker_player `18791C`/`187A30` → **no confirmado**.
+    var_stack: Vec<Vec<(String, Value)>>,
     /// Temporizadores activos: objeto -> vencimiento y comienzo de pausa (ms).
     timers: HashMap<String, TimerState>,
     anim_clock: f64,
@@ -776,6 +779,7 @@ impl Vm {
             history: VecDeque::new(),
             history_formats: HashMap::new(),
             cabinets: HashMap::new(),
+            var_stack: Vec::new(),
             timers: HashMap::new(),
             anim_clock: 0.0,
             last_text_target: None,

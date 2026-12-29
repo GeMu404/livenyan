@@ -382,6 +382,93 @@ fn game_save_restores_scene_objects_and_array_globals() {
 }
 
 #[test]
+fn push_var_and_pop_var_restore_named_values() {
+    let mut vm = fixture_vm();
+    vm.globals.insert("score".into(), Value::Int(4));
+    vm.globals.insert(
+        "bag".into(),
+        Value::Array(vec![Value::Int(1), Value::Int(2)]),
+    );
+    assert_eq!(
+        vm.call_engine(
+            Func::PUSHVAR,
+            &[
+                Value::Str("score".into()),
+                Value::Str("bag".into()),
+                Value::Str("missing".into()),
+            ],
+            &[
+                Param::Str("score".into()),
+                Param::Str("bag".into()),
+                Param::Str("missing".into()),
+            ],
+        ),
+        Some(Value::Bool(true))
+    );
+    vm.globals.insert("score".into(), Value::Int(9));
+    vm.globals
+        .insert("bag".into(), Value::Array(vec![Value::Int(8)]));
+    vm.globals.insert("missing".into(), Value::Int(1));
+    assert_eq!(
+        vm.call_engine(Func::POPVAR, &[], &[]),
+        Some(Value::Bool(true))
+    );
+    assert_eq!(vm.globals.get("score"), Some(&Value::Int(4)));
+    assert_eq!(
+        vm.globals.get("bag"),
+        Some(&Value::Array(vec![Value::Int(1), Value::Int(2)]))
+    );
+    assert_eq!(vm.globals.get("missing"), Some(&Value::Int(1)));
+    assert_eq!(
+        vm.call_engine(Func::POPVAR, &[], &[]),
+        Some(Value::Bool(true))
+    );
+}
+
+#[test]
+fn game_save_restores_push_var_groups() {
+    let mut vm = fixture_vm();
+    let temp = std::env::temp_dir().join("livenyan_gamesave_pushvar");
+    let _ = std::fs::remove_dir_all(&temp);
+    std::fs::create_dir_all(&temp).unwrap();
+    vm.save_dir = temp.clone();
+    vm.globals.insert("score".into(), Value::Int(4));
+    vm.call_engine(
+        Func::PUSHVAR,
+        &[Value::Str("score".into())],
+        &[Param::Str("score".into())],
+    );
+    vm.globals.insert("score".into(), Value::Int(9));
+    vm.step_game_save(&cmd(
+        CmdType::GameSave,
+        vec![
+            ("No", crate::lsb::Field::Expr(literal(Param::Int(0)))),
+            (
+                "Caption",
+                crate::lsb::Field::Expr(literal(Param::Str("slot".into()))),
+            ),
+        ],
+    ));
+    vm.var_stack.clear();
+    vm.globals.insert("score".into(), Value::Int(0));
+    let mut detail = String::new();
+    assert!(vm.step_game_load(
+        &cmd(
+            CmdType::GameLoad,
+            vec![("No", crate::lsb::Field::Expr(literal(Param::Int(0))))],
+        ),
+        &mut detail,
+    ));
+    assert_eq!(vm.globals.get("score"), Some(&Value::Int(9)));
+    assert_eq!(
+        vm.call_engine(Func::POPVAR, &[], &[]),
+        Some(Value::Bool(true))
+    );
+    assert_eq!(vm.globals.get("score"), Some(&Value::Int(4)));
+    let _ = std::fs::remove_dir_all(&temp);
+}
+
+#[test]
 fn save_cabinet_reuses_the_named_cabinet() {
     let mut vm = fixture_vm();
     let mut first = HashMap::new();
@@ -732,6 +819,41 @@ fn reset_keeps_status_globals_and_clears_components() {
     assert!(!vm.globals.contains_key("game_flag"));
     assert_eq!(vm.globals.get("status_flag"), Some(&Value::Int(9)));
     assert_eq!(vm.frames.len(), 1);
+}
+
+#[test]
+fn reset_keeps_the_push_var_buffer() {
+    let mut vm = fixture_vm();
+    vm.globals.insert("score".into(), Value::Int(4));
+    vm.call_engine(
+        Func::PUSHVAR,
+        &[Value::Str("score".into())],
+        &[Param::Str("score".into())],
+    );
+    vm.globals.insert("score".into(), Value::Int(9));
+    let entry = vm.frames[0].script.name.clone();
+    let mut detail = String::new();
+    let cmd = Command {
+        kind: CmdType::Reset as u8,
+        indent: 0,
+        mute: false,
+        not_update: false,
+        line_no: 0,
+        fields: vec![(
+            "Page",
+            crate::lsb::Field::Page(crate::lsb::LabelRef {
+                page: entry,
+                label: 0,
+            }),
+        )],
+    };
+    assert!(vm.step_reset(&cmd, &mut detail));
+    assert!(!vm.globals.contains_key("score"));
+    assert_eq!(
+        vm.call_engine(Func::POPVAR, &[], &[]),
+        Some(Value::Bool(true))
+    );
+    assert_eq!(vm.globals.get("score"), Some(&Value::Int(4)));
 }
 
 #[test]

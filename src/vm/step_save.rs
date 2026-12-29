@@ -145,6 +145,7 @@ impl Vm {
                     params: frame.params.clone(),
                 })
                 .collect(),
+            var_stack: self.var_stack.clone(),
         }
     }
 
@@ -180,6 +181,7 @@ impl Vm {
         if !frames.is_empty() {
             self.frames = frames;
         }
+        self.var_stack = snapshot.var_stack;
     }
 }
 

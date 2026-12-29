@@ -265,6 +265,31 @@ impl Env for Vm {
                 let dst = a.get(1).map(Value::as_str).unwrap_or_default();
                 Value::Bool(copy_file(self, &src, &dst))
             }
+            // Manual calla. Pista livemaker_player: args → nombres; copia visible;
+            // falta el nombre, se omite; sin coincidencias igual se apila el grupo vacío.
+            Func::PUSHVAR => {
+                let mut group = Vec::new();
+                for (i, value) in a.iter().enumerate() {
+                    let Some(name) = push_var_name(raw.get(i), value) else {
+                        continue;
+                    };
+                    if let Some(current) = self.lookup(&name) {
+                        group.push((name, current.clone()));
+                    }
+                }
+                self.var_stack.push(group);
+                Value::Bool(true)
+            }
+            // Pop reconsulta el ámbito actual; si falta, assign crea global.
+            // Pila vacía: TRUE. Call/DeleteStack no tocan esta pila.
+            Func::POPVAR => {
+                if let Some(group) = self.var_stack.pop() {
+                    for (name, value) in group {
+                        self.assign(&name, value);
+                    }
+                }
+                Value::Bool(true)
+            }
             _ => return None,
         })
     }
@@ -385,6 +410,17 @@ fn copy_file(vm: &mut Vm, src: &str, dst: &str) -> bool {
         return false;
     };
     write_vfs_bytes(vm, dst, &data)
+}
+
+fn push_var_name(raw: Option<&Param>, evaluated: &Value) -> Option<String> {
+    match raw {
+        Some(Param::Var(name)) if !name.starts_with("____") => Some(name.clone()),
+        Some(Param::Str(name)) if !name.is_empty() => Some(name.clone()),
+        _ => {
+            let name = evaluated.as_str();
+            if name.is_empty() { None } else { Some(name) }
+        }
+    }
 }
 
 /// Abre una URL con el manejador del sistema. **fuente primaria** script.html OPENURL.

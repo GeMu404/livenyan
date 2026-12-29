@@ -99,9 +99,9 @@ Ids: `src/lsb/names.rs`. Parse: `src/lsb/mod.rs`.
 | 30 | Button | `ok` | Botón | | |
 | 31–35 | While* / Break / Continue | `ok` | Bucles | WhileInit/WhileLoop siguen en el mismo frame; el presupuesto corta | Pista: port Android / livemaker_player COMP-SAVEFLOW-01 |
 | 36–37 | ParticleNew / FireNew | `placeholder` | FX | Solo objeto | |
-| 38–39 | GameSave / GameLoad | `ok` | Save slots | Snapshot de globals (con arrays), escena, cabinets y pila. Slots `NySave103` siguen cargando | `file.html` 現在の状態 |
+| 38–39 | GameSave / GameLoad | `ok` | Save slots | Snapshot de globals (con arrays), escena, cabinets, pila y grupos `PushVar`. Slots `NySave103` siguen cargando | `file.html` 現在の状態 |
 | 40 | PCReset | `ok` | PC → Page; AllClear = stack | `step_pc_reset` | **fuente primaria** `sequence.html`「PCリセット」 |
-| 41 | Reset | `ok` | Wipe escena + vars (≠ status) + stack → Page | `step_reset`; status = scope 3 | **fuente primaria** `sequence.html`「リセット」 |
+| 41 | Reset | `ok` / `no confirmado` | Wipe escena + vars (≠ status) + stack → Page | `step_reset`; status = scope 3. Conserva el búfer `PushVar` (manual calla; pista livemaker_player) | **fuente primaria** `sequence.html`「リセット」 |
 | 42 | Sound | `ok` | Audio canal | Cada canal conserva su volumen; `PR_VOLUME` 0–1000 y `PR_PAN`/`BALANCE` −10000–10000 (`media.html`). Curva de pan lineal: **no confirmado** | SDL3 |
 | 43 | EditNew | `ok` | Edit | | |
 | 44 | MemoNew | `placeholder` | Memo | Objeto vacío | |
@@ -210,6 +210,7 @@ Diseño estable: **no** son bugs ni “hasta que haya 1:1”.
 | ENCODEDATE / ENCODETIME | `ok` / `no confirmado` | Fecha+hora sumables como el manual; origen TDateTime 1899-12-30 |
 | STRINGTOARRAY | `ok` | Parte por salto o separador; vacío → una celda (`calc.html`) |
 | SETARRAY / GETARRAYSIZE | `ok` | SetArray fija tamaños, también 2D. GetArraySize sin dim = celdas; dim 0 = último índice (`calc.html`) |
+| PUSHVAR / POPVAR | `ok` / `no confirmado` | Args → nombres; copia visible; falta el nombre, se omite; grupo vacío también se apila. Pop reconsulta el ámbito; pila vacía TRUE. Manual calla; pista livemaker_player `18791C`/`187A30` |
 | ADDARRAY / INSERTARRAY / DELETEARRAY / TRIMARRAY | `ok` | Concatenan o recortan 1D según los ejemplos de `calc.html` |
 | GETDISPLAYMODE | `ok` | Siempre 0 (**I10**) |
 | DB* | `ok` / `partial` | Subset en `src/db.rs` |

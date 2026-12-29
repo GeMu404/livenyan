@@ -34,6 +34,8 @@ pub struct GameSnapshot {
     pub objects: Vec<SavedObject>,
     pub cabinets: HashMap<String, Vec<SavedObject>>,
     pub frames: Vec<SavedFrame>,
+    /// Grupos `PushVar`. Ausente en snapshots anteriores: queda vacío.
+    pub var_stack: Vec<Vec<(String, Value)>>,
 }
 
 #[derive(Debug, Clone)]
@@ -753,6 +755,14 @@ fn encode_snapshot(snapshot: &GameSnapshot) -> Vec<u8> {
             encode_value(&mut out, param);
         }
     }
+    put_u32(&mut out, snapshot.var_stack.len() as u32);
+    for group in &snapshot.var_stack {
+        put_u32(&mut out, group.len() as u32);
+        for (name, value) in group {
+            put_str(&mut out, name);
+            encode_value(&mut out, value);
+        }
+    }
     out
 }
 
@@ -801,12 +811,27 @@ fn decode_snapshot(data: &[u8]) -> io::Result<GameSnapshot> {
             params,
         });
     }
+    let mut var_stack = Vec::new();
+    if pos < data.len() {
+        let groups = get_u32(data, &mut pos)? as usize;
+        for _ in 0..groups {
+            let n = get_u32(data, &mut pos)? as usize;
+            let mut group = Vec::with_capacity(n);
+            for _ in 0..n {
+                let name = get_str(data, &mut pos)?;
+                let value = decode_value(data, &mut pos)?;
+                group.push((name, value));
+            }
+            var_stack.push(group);
+        }
+    }
     Ok(GameSnapshot {
         globals,
         global_scopes,
         objects,
         cabinets,
         frames,
+        var_stack,
     })
 }
 
