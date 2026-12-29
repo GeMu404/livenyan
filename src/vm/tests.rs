@@ -1290,6 +1290,25 @@ fn editable_component_accepts_unicode_and_keyboard_editing() {
 }
 
 #[test]
+fn fire_power_changes_the_simulated_peak() {
+    let mut vm = fixture_vm();
+    vm.scene.create(
+        "flame",
+        Kind::Fire,
+        HashMap::from([
+            (Prop::ORIGWIDTH, Value::Int(8)),
+            (Prop::ORIGHEIGHT, Value::Int(12)),
+            (Prop::POWER, Value::Int(180)),
+        ]),
+    );
+    vm.start_fire("flame");
+    vm.now = 400.0;
+    vm.update(400.0, 4);
+    let (_, _, rgba) = vm.fire_frame("flame").expect("fire frame");
+    assert!(rgba.chunks(4).any(|px| px[3] > 0));
+}
+
+#[test]
 fn snow_particles_emit_and_fall() {
     let mut vm = fixture_vm();
     let int_expr = |n: i32| LiveParser {

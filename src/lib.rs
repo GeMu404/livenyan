@@ -7,6 +7,7 @@ pub mod assets;
 pub mod audio;
 pub mod config;
 pub mod db;
+pub mod fire;
 pub mod gal;
 pub mod game;
 pub mod input;

@@ -1038,7 +1038,7 @@ pub(super) fn draw_scene(
                 Kind::Message | Kind::Edit | Kind::Memo | Kind::Caption => {
                     Color::RGB(100, 255, 120)
                 }
-                Kind::Particle => Color::RGB(180, 220, 255),
+                Kind::Particle | Kind::Fire => Color::RGB(180, 220, 255),
                 Kind::Box => Color::RGB(255, 90, 80),
                 Kind::Other(_) => Color::RGB(220, 220, 220),
             };
@@ -1873,6 +1873,34 @@ pub(super) fn draw_scene(
                     filter,
                     text_scale,
                 );
+            }
+            Kind::Fire => {
+                let Some((fw, fh, rgba)) = vm.fire_frame(&o.name) else {
+                    st!() = "fire not started";
+                    continue;
+                };
+                let key = format!("fire:{}", o.name);
+                let stale = gfx
+                    .images
+                    .get(&key)
+                    .is_none_or(|(_, w, h)| *w != fw || *h != fh);
+                if stale {
+                    if let Some(texture) = upload(tc, fw, fh, &rgba, filter) {
+                        gfx.images.insert(key.clone(), (texture, fw, fh));
+                    }
+                } else if let Some((texture, _, _)) = gfx.images.get_mut(&key) {
+                    let _ = texture.update(None, &rgba, (fw * 4) as usize);
+                }
+                let Some((texture, _, _)) = gfx.images.get_mut(&key) else {
+                    st!() = "fire texture";
+                    continue;
+                };
+                apply_texture_alpha(texture, alpha, additive);
+                let (zx, zy) = o.zoom_xy();
+                let dw = (fw as f64 * zx).max(1.0) as f32;
+                let dh = (fh as f64 * zy).max(1.0) as f32;
+                let _ = canvas.copy(&*texture, None, FRect::new(x as f32, y as f32, dw, dh));
+                st!() = "fire";
             }
             Kind::Particle => {
                 let src = o.str(Prop::SOURCE);

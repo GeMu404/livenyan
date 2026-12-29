@@ -425,6 +425,7 @@ pub struct Vm {
     slider_focus: Option<String>,
     edit_cursors: HashMap<String, usize>,
     particles: HashMap<String, Emitter>,
+    fires: HashMap<String, crate::fire::Fire>,
     video_generation: u64,
     pub stats: HashMap<&'static str, u64>,
     pub steps: u64,
@@ -839,6 +840,7 @@ impl Vm {
             slider_focus: None,
             edit_cursors: HashMap::new(),
             particles: HashMap::new(),
+            fires: HashMap::new(),
             video_generation: 0,
             stats: HashMap::new(),
             steps: 0,
@@ -1292,6 +1294,56 @@ impl Vm {
             .set(&name, Prop::TEXT, Value::Str(chars.iter().collect()));
         self.update_edit_caret(&name);
         true
+    }
+
+    fn start_fire(&mut self, name: &str) {
+        let (w, h) = self
+            .scene
+            .get(name)
+            .map(|o| {
+                let w = o.int(Prop::ORIGWIDTH, 0);
+                let h = o.int(Prop::ORIGHEIGHT, 0);
+                // Sin tamaño de origen el manual calla. 8×8: **no confirmado**.
+                (
+                    if w > 0 { w as u32 } else { 8 },
+                    if h > 0 { h as u32 } else { 8 },
+                )
+            })
+            .unwrap_or((8, 8));
+        self.fires.insert(
+            name.to_string(),
+            crate::fire::Fire::new(w, h, self.rng, self.now),
+        );
+    }
+
+    fn update_fires(&mut self) {
+        let names: Vec<String> = self.fires.keys().cloned().collect();
+        for name in names {
+            let Some(object) = self.scene.get(&name) else {
+                self.fires.remove(&name);
+                continue;
+            };
+            let paused = object.get(Prop::PAUSED).is_some_and(Value::truthy)
+                || object.get(Prop::ANIPAUSED).is_some_and(Value::truthy);
+            let power = object.int(Prop::POWER, 1);
+            let Some(fire) = self.fires.get_mut(&name) else {
+                continue;
+            };
+            if paused {
+                fire.last = self.now;
+                continue;
+            }
+            // Paso de 40 ms: **interpretación livenyan**.
+            while self.now - fire.last >= 40.0 {
+                fire.step(power);
+                fire.last += 40.0;
+            }
+        }
+    }
+
+    pub fn fire_frame(&self, name: &str) -> Option<(u32, u32, Vec<u8>)> {
+        let fire = self.fires.get(name)?;
+        Some((fire.w, fire.h, fire.rgba()))
     }
 
     fn start_particles(&mut self, name: &str, c: &Command) {
@@ -1775,6 +1827,7 @@ impl Vm {
         self.update_timers();
         self.update_anims();
         self.update_particles();
+        self.update_fires();
         self.update_cinemas();
         self.update_videos();
         self.fire_message_idle();
@@ -2384,6 +2437,7 @@ impl Vm {
             self.clocks.remove(&o.name);
             self.timers.remove(&o.name);
             self.particles.remove(&o.name);
+            self.fires.remove(&o.name);
             self.prevmenus.remove(&o.name);
             self.forget_deleted_component(&o.name);
             self.scene.retain_deleted(o);
