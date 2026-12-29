@@ -98,8 +98,8 @@ Ids: `src/lsb/names.rs`. Parse: `src/lsb/mod.rs`.
 | 29 | CallHist | `ok` | Volcar historial | | |
 | 30 | Button | `ok` | Botón | | |
 | 31–35 | While* / Break / Continue | `ok` | Bucles | WhileInit/WhileLoop siguen en el mismo frame; el presupuesto corta | Pista: port Android / livemaker_player COMP-SAVEFLOW-01 |
-| 36–37 | ParticleNew / FireNew | `partial` | FX | Particle: modos `PM_*` y params de `graphic.html`. El paso de 60 Hz y las curvas son **interpretación livenyan**. Los enteros `PM_*` 0–4: **no confirmado**. SOURCE `.lmt` todavía no anima cada partícula. Fire: `PR_POWER` y tamaño `ORIG*`×zoom (`graphic.html`). Difusión, paleta y paso de 40 ms: **interpretación livenyan**. ORIG ausente → 8: **no confirmado** | `graphic.html` |
-| 38–39 | GameSave / GameLoad | `ok` | Save slots | Snapshot de globals (con arrays), escena, cabinets, pila y grupos `PushVar`. Tras cargar se reanuda en la línea siguiente al `GameSave`; si `Page` no está vacío se llama esa página (`file.html` ロード後コール先). Slots `NySave103`/`NySave104` siguen cargando; `NySave105` guarda el `CmdType` de cada objeto. `NySave103` no tiene PC: el salto legado a `Page` se conserva | `file.html` 現在の状態 |
+| 36–37 | ParticleNew / FireNew | `partial` | FX | Particle: modos `PM_*` y params de `graphic.html`. El paso de 60 Hz y las curvas son **interpretación livenyan**. Los enteros `PM_*` 0–4: **no confirmado**. SOURCE `.lmt` todavía no anima cada partícula. Fire: `PR_POWER` y tamaño `ORIG*`×zoom (`graphic.html`). Difusión, paleta y paso de 40 ms: **interpretación livenyan**. ORIG ausente → 8: **no confirmado**. Lado del búfer tope 1024 para que `w*h` no desborde: **interpretación livenyan** | `graphic.html` |
+| 38–39 | GameSave / GameLoad | `ok` | Save slots | Snapshot de globals (con arrays), escena, cabinets, pila y grupos `PushVar`. Tras cargar se reanuda en la línea siguiente al `GameSave`; si `Page` no está vacío se llama esa página (`file.html` ロード後コール先). Slots `NySave103`/`NySave104` siguen cargando; `NySave105` guarda el `CmdType` de cada objeto. `NySave103` no tiene PC: el salto legado a `Page` se conserva. Un slot 104/105 con snapshot truncado o ilegible no carga: warn y error, sin caer al salto legado | `file.html` 現在の状態 |
 | 40 | PCReset | `ok` | PC → Page; AllClear = stack | `step_pc_reset` | **fuente primaria** `sequence.html`「PCリセット」 |
 | 41 | Reset | `ok` / `no confirmado` | Wipe escena + vars (≠ status) + stack → Page | `step_reset`; status = scope 3. Conserva el búfer `PushVar` (manual calla; pista livemaker_player) | **fuente primaria** `sequence.html`「リセット」 |
 | 42 | Sound | `ok` / `partial` | Audio canal | Cada canal conserva su volumen; `PR_VOLUME` 0–1000 y `PR_PAN`/`BALANCE` −10000–10000 (`media.html`). Curva de pan lineal: **no confirmado**. MIDI (`.mid`/`.midi`) se sintetiza a PCM (**I16**); `tutorial01.html` lista MIDI entre los sonidos | SDL3 |
@@ -220,11 +220,11 @@ Diseño estable: **no** son bugs ni “hasta que haya 1:1”.
 | `@MouseX` / `@MouseY` | `ok` | Enteros del cursor; se pueden escribir (`calc.html`). El valor escrito no mueve el ratón del host: **interpretación livenyan** |
 | SELECT* / EXTRACTFILE / IME / ALERT | `noop` | Sin UI de host: FALSE + warn |
 | STRINGTOARRAY | `ok` | Parte por salto o separador; vacío → una celda (`calc.html`) |
-| SETARRAY / GETARRAYSIZE | `ok` | SetArray fija tamaños, también 2D. GetArraySize sin dim = celdas; dim 0 = último índice (`calc.html`) |
+| SETARRAY / GETARRAYSIZE | `ok` | SetArray fija tamaños, también 2D. GetArraySize sin dim = celdas; dim 0 = último índice (`calc.html`). Cada dimensión ≤ 1e6; el producto ≤ 1e6 celdas y como mucho 32 dimensiones. Si se pasa, no redimensiona: **interpretación livenyan** |
 | GETCINEMAPROP / SETCINEMAPROP | `partial` / `no confirmado` | Clip con nombre (`script.html`). Solo `COP_SOURCE` (`calc.html`). El número 65 es pista livemaker_player. El nombre del clip está en LCM/LMT v113 |
 | ADDARRAY / INSERTARRAY / DELETEARRAY / TRIMARRAY | `ok` | Concatenan o recortan 1D según los ejemplos de `calc.html` |
 | GETDISPLAYMODE | `ok` | Siempre 0 (**I10**) |
-| DB* | `ok` / `partial` | Subset en `src/db.rs` |
+| DB* | `ok` / `partial` | Subset en `src/db.rs`. `DBClearTable` borra todas las tablas; `DBClearRecord` borra los registros y deja los campos (`calc.html`) |
 | Resto unimpl | `unimpl` | `unimpl:func …` en `--trace` |
 
 ---
