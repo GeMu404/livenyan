@@ -119,9 +119,40 @@ impl Vm {
         self.wipe_flash.as_ref().and_then(|f| f.rgba(self.now))
     }
 
+    /// Tiras ya reveladas de un wipe geométrico, si este Flip las usa.
+    pub fn geometric_wipe_strips(
+        &self,
+        width: u32,
+        height: u32,
+    ) -> Option<Vec<(i32, i32, u32, u32)>> {
+        let fade = self.wipe_fade.as_ref()?;
+        if !super::wipe::geometric_wipe(fade.wipe) {
+            return None;
+        }
+        Some(super::wipe::revealed_rects(
+            fade.wipe,
+            fade.progress(self.now),
+            (self.now - fade.started_at).max(0.0),
+            width,
+            height,
+            fade.param1,
+            fade.param2,
+            fade.reverse,
+        ))
+    }
+
+    pub fn wipe_incoming(&self, name: &str) -> bool {
+        self.wipe_fade
+            .as_ref()
+            .is_some_and(|fade| Self::wipe_set_has(&self.scene, &fade.inn, name))
+    }
+
     /// Factor 0–1 de la superficie de este objeto durante un Flip, si le toca.
     pub fn wipe_alpha_factor(&self, name: &str) -> Option<f64> {
         let fade = self.wipe_fade.as_ref()?;
+        if super::wipe::geometric_wipe(fade.wipe) {
+            return None;
+        }
         let progress = fade.progress(self.now);
         if Self::wipe_set_has(&self.scene, &fade.out, name) {
             Some(1.0 - progress)

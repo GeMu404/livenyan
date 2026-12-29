@@ -7,7 +7,10 @@
 //!
 //! Política livenyan (`COMPATIBILITY.md` I6/I7):
 //! - `WP_NONE`: corte.
-//! - `WP_FADE` y el resto de wipes (I6): las dos superficies, sin tocar `ALPHA`.
+//! - `WP_FADE`: las dos superficies, sin tocar `ALPHA`.
+//! - `WP_BLIND*` / `CURTAIN*` / `SCROLL*` / `GRID*`: recorte geométrico
+//!   (**interpretación livenyan**, I6). Param1/Param2 según `graphic.html`.
+//! - El resto (máscara, mosaico, etc.) sigue en el fundido de I6.
 //! - `WP_WHITE` / `WP_BLACK` / `WP_FLASH`: overlay de color
 //!   (**interpretación**: manual describe 表→色→裏 / 白→裏).
 
@@ -83,10 +86,181 @@ pub const WP_FLASH: i64 = 14;
 pub struct WipeFade {
     pub started_at: f64,
     pub dur_ms: f64,
+    pub wipe: i64,
+    pub param1: i64,
+    pub param2: i64,
+    pub reverse: bool,
     /// Solo en la superficie vieja.
     pub out: HashSet<String>,
     /// Solo en la superficie nueva.
     pub inn: HashSet<String>,
+}
+
+/// Wipes con forma descrita en `graphic.html` y recorte de pantalla.
+pub fn geometric_wipe(wipe: i64) -> bool {
+    matches!(wipe, 2..=10)
+}
+
+/// Rectángulos ya revelados de la superficie nueva.
+///
+/// `graphic.html`: BLIND/CURTAIN usan ancho de tira y ms entre tiras;
+/// GRID usa tamaño de celda y ms entre celdas. SCROLL no lista parámetros.
+/// Ancho 0 → 16 px: **interpretación livenyan**. CURTAIN abre desde los dos
+/// bordes; BLIND avanza tira a tira. Reverse invierte el sentido: **no confirmado**.
+pub fn revealed_rects(
+    wipe: i64,
+    progress: f64,
+    elapsed_ms: f64,
+    width: u32,
+    height: u32,
+    param1: i64,
+    param2: i64,
+    reverse: bool,
+) -> Vec<(i32, i32, u32, u32)> {
+    let w = width.max(1) as i32;
+    let h = height.max(1) as i32;
+    let p = progress.clamp(0.0, 1.0);
+    match wipe {
+        6 => scroll_rect(true, p, w, h, reverse),
+        7 => scroll_rect(false, p, w, h, reverse),
+        2 | 4 => strip_rects(
+            true,
+            wipe == 4,
+            p,
+            elapsed_ms,
+            w,
+            h,
+            param1,
+            param2,
+            reverse,
+        ),
+        3 | 5 => strip_rects(
+            false,
+            wipe == 5,
+            p,
+            elapsed_ms,
+            w,
+            h,
+            param1,
+            param2,
+            reverse,
+        ),
+        8..=10 => grid_rects(wipe, p, elapsed_ms, w, h, param1, param2),
+        _ => vec![(0, 0, width.max(1), height.max(1))],
+    }
+}
+
+fn scroll_rect(
+    horizontal: bool,
+    p: f64,
+    w: i32,
+    h: i32,
+    reverse: bool,
+) -> Vec<(i32, i32, u32, u32)> {
+    if horizontal {
+        let span = ((w as f64) * p).round() as i32;
+        if span <= 0 {
+            return vec![];
+        }
+        let x = if reverse { w - span } else { 0 };
+        vec![(x, 0, span as u32, h as u32)]
+    } else {
+        let span = ((h as f64) * p).round() as i32;
+        if span <= 0 {
+            return vec![];
+        }
+        let y = if reverse { h - span } else { 0 };
+        vec![(0, y, w as u32, span as u32)]
+    }
+}
+
+fn strip_rects(
+    vertical_strips: bool,
+    curtain: bool,
+    p: f64,
+    elapsed_ms: f64,
+    w: i32,
+    h: i32,
+    param1: i64,
+    param2: i64,
+    reverse: bool,
+) -> Vec<(i32, i32, u32, u32)> {
+    let span = if vertical_strips { w } else { h };
+    let thick = if param1 > 0 { param1 as i32 } else { 16 };
+    let count = ((span + thick - 1) / thick).max(1);
+    let delay = param2.max(0) as f64;
+    let mut out = Vec::new();
+    for i in 0..count {
+        let order = if curtain {
+            let mid = count / 2;
+            (i - mid).unsigned_abs() as i32
+        } else if reverse {
+            count - 1 - i
+        } else {
+            i
+        };
+        let local = if delay > 0.0 {
+            ((elapsed_ms - f64::from(order) * delay) / delay.max(1.0)).clamp(0.0, 1.0)
+        } else {
+            p
+        };
+        if local <= 0.0 {
+            continue;
+        }
+        let start = i * thick;
+        let size = thick.min(span - start);
+        if vertical_strips {
+            let shown = ((h as f64) * local).round() as i32;
+            let y = if reverse { h - shown } else { 0 };
+            out.push((start, y, size as u32, shown.max(0) as u32));
+        } else {
+            let shown = ((w as f64) * local).round() as i32;
+            let x = if reverse { w - shown } else { 0 };
+            out.push((x, start, shown.max(0) as u32, size as u32));
+        }
+    }
+    out.retain(|(_, _, rw, rh)| *rw > 0 && *rh > 0);
+    out
+}
+
+fn grid_rects(
+    wipe: i64,
+    p: f64,
+    elapsed_ms: f64,
+    w: i32,
+    h: i32,
+    param1: i64,
+    param2: i64,
+) -> Vec<(i32, i32, u32, u32)> {
+    let cell = if param1 > 0 { param1 as i32 } else { 16 };
+    let cols = ((w + cell - 1) / cell).max(1);
+    let rows = ((h + cell - 1) / cell).max(1);
+    let delay = param2.max(0) as f64;
+    let mut out = Vec::new();
+    for row in 0..rows {
+        for col in 0..cols {
+            let key = match wipe {
+                9 => row,
+                10 => col,
+                _ => row + col,
+            };
+            let local = if delay > 0.0 {
+                ((elapsed_ms - f64::from(key) * delay) / delay.max(1.0)).clamp(0.0, 1.0)
+            } else {
+                p
+            };
+            if local <= 0.0 {
+                continue;
+            }
+            let x = col * cell;
+            let y = row * cell;
+            let cw = cell.min(w - x);
+            let ch = ((cell as f64) * local).round() as i32;
+            out.push((x, y, cw as u32, ch.min(h - y).max(0) as u32));
+        }
+    }
+    out.retain(|(_, _, rw, rh)| *rw > 0 && *rh > 0);
+    out
 }
 
 impl WipeFade {
@@ -160,5 +334,18 @@ mod tests {
         assert_eq!(wipe_name(38), Some("WP_BLOCKRANDOM"));
         assert_eq!(wipe_name(39), None);
         assert_eq!(wipe_name(-1), None);
+    }
+
+    #[test]
+    fn scroll_and_blind_reveal_a_growing_region() {
+        // graphic.html: SCROLLH es desplazamiento horizontal; BLINDH, tiras verticales.
+        let scroll = revealed_rects(6, 0.5, 50.0, 100, 40, 0, 0, false);
+        assert_eq!(scroll, vec![(0, 0, 50, 40)]);
+        let blinds = revealed_rects(2, 1.0, 100.0, 32, 20, 16, 0, false);
+        assert_eq!(blinds.len(), 2);
+        assert_eq!(blinds[0], (0, 0, 16, 20));
+        assert!(geometric_wipe(2));
+        assert!(!geometric_wipe(1));
+        assert!(!geometric_wipe(15));
     }
 }

@@ -116,14 +116,15 @@ impl Vm {
     ///
     /// Wipe (`WP_*`): **fuente primaria** `graphic.html`.
     /// - `0` NONE, `1` FADE; `12`–`14` WHITE/BLACK/FLASH → overlay (I7).
-    /// - Resto → fundido ALPHA de lo que se va (**interpretación I6**).
+    /// - `2`–`10` BLIND/CURTAIN/SCROLL/GRID → recorte (**interpretación I6**).
+    /// - Resto → fundido de superficies (**interpretación I6**).
     pub(crate) fn step_flip(&mut self, c: &Command) -> String {
         let wipe = self.eval(c.expr("Wipe")).as_int();
         let t = self.eval(c.expr("Time")).as_f64().max(0.0);
         let reverse = self.eval_bool(c.expr("Reverse"), false);
         let act = self.eval(c.expr("Act")).as_int();
         let del = self.eval_bool(c.expr("Delete"), false);
-        let _params: Vec<Value> = c.exprs("Param").iter().map(|e| eval(e, self)).collect();
+        let params: Vec<Value> = c.exprs("Param").iter().map(|e| eval(e, self)).collect();
         let _source = self.eval(c.expr("Source")).as_str();
         let _stop_event = self.eval_bool(c.expr("StopEvent"), false);
         let _difference_only = self.eval_bool(c.expr("DifferenceOnly"), false);
@@ -155,6 +156,7 @@ impl Vm {
                     self.wipe_flash = Some(super::wipe::WipeFlash::flash(self.now, t));
                 }
                 1 => {}
+                n if super::wipe::geometric_wipe(n) => {}
                 _ => log::debug!("Flip wipe {label}: using fade interpretation (I6)"),
             }
         }
@@ -173,6 +175,10 @@ impl Vm {
             self.wipe_fade = Some(super::wipe::WipeFade {
                 started_at: self.now,
                 dur_ms: t,
+                wipe,
+                param1: params.first().map(Value::as_int).unwrap_or(0),
+                param2: params.get(1).map(Value::as_int).unwrap_or(0),
+                reverse,
                 out: out.into_iter().collect(),
                 inn: inn.into_iter().collect(),
             });

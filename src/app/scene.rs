@@ -928,6 +928,8 @@ pub(super) fn draw_scene(
     debug_layout: bool,
     interpolation_mode: InterpolationMode,
     text_scale: f32,
+    wipe_clip: Option<Rect>,
+    wipe_incoming_only: Option<bool>,
 ) -> Vec<Drawn> {
     let order = ordered_objects;
     gfx.image_texture_used_this_frame.clear();
@@ -942,18 +944,37 @@ pub(super) fn draw_scene(
     let mut active_videos = HashSet::new();
     let mut drawn: Vec<Drawn> = Vec::with_capacity(order.len());
     for (z, o) in order.iter().enumerate() {
-        canvas.set_clip_rect(ClippingRect::None);
+        if let Some(incoming_only) = wipe_incoming_only {
+            let incoming = vm.wipe_incoming(&o.name);
+            if incoming_only != incoming {
+                continue;
+            }
+        }
+        let mut clip = wipe_clip;
         if let Some((cx, cy, cw, ch)) = vm.scene.display_clip(o) {
-            if cw <= 0.0 || ch <= 0.0 {
-                canvas.set_clip_rect(ClippingRect::Zero);
+            let object_clip = if cw <= 0.0 || ch <= 0.0 {
+                Rect::new(0, 0, 0, 0)
             } else {
-                canvas.set_clip_rect(Rect::new(
+                Rect::new(
                     cx.round() as i32,
                     cy.round() as i32,
                     cw.round().max(1.0) as u32,
                     ch.round().max(1.0) as u32,
-                ));
+                )
+            };
+            clip = Some(match clip {
+                Some(prev) => prev
+                    .intersection(object_clip)
+                    .unwrap_or_else(|| Rect::new(0, 0, 0, 0)),
+                None => object_clip,
+            });
+        }
+        match clip {
+            Some(rect) if rect.width() == 0 || rect.height() == 0 => {
+                canvas.set_clip_rect(ClippingRect::Zero);
             }
+            Some(rect) => canvas.set_clip_rect(rect),
+            None => canvas.set_clip_rect(ClippingRect::None),
         }
         let (x0, y0) = vm.scene.abs_pos(o);
         // NAME vacío en QUAKE = todos los objetos (script.html).

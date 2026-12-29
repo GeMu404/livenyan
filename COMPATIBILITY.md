@@ -82,7 +82,7 @@ Ids: `src/lsb/names.rs`. Parse: `src/lsb/mod.rs`.
 | 8–10 | BoxNew / ImgNew / MesNew | `ok` / `no confirmado` | Crear componentes | `step_obj_new`. Recrear un visual conserva el anterior como `nombre_2` (manual calla; pista livemaker_player `16DA58`). Imagen y tile: `PR_BRIGHTNESS` 0 igual, 255 blanco, -255 negro | `graphic.html` 明るさ |
 | 11 | Timer | `ok` | Temporizador | Timers + eventos | |
 | 12 | Movie | `ok` / `partial` | Vídeo | ffmpeg; decode **nativo** (I1) | Manual size; **interpretación** latencia |
-| 13 | Flip | `partial` | 表/裏 + wipe | `FL_OUT`/`FL_STAY` según `graphic.html`. Padre `BACKSURFACE` nace en 裏. Targets vacío: `FL_STAY` intercambia superficies; `FL_OUT` superpone 裏. `Delete` borra 裏. Mensajes y sus padres no cambian de superficie si targets vacío (**I12**). FL_OUT sin Delete → `back`; **experimento** (H3) MESOFF/FACE→再生中: `SetProp VISIBLE=1` desarchiva. NONE/FADE; WHITE/BLACK/FLASH overlay (I7); resto fade (I6) | `graphic.html` / novel MESOFF. Pista de superficies: port Android livenyan y retrom; cerrado con el manual |
+| 13 | Flip | `partial` | 表/裏 + wipe | `FL_OUT`/`FL_STAY` según `graphic.html`. Padre `BACKSURFACE` nace en 裏. Targets vacío: `FL_STAY` intercambia superficies; `FL_OUT` superpone 裏. `Delete` borra 裏. Mensajes y sus padres no cambian de superficie si targets vacío (**I12**). FL_OUT sin Delete → `back`; **experimento** (H3) MESOFF/FACE→再生中: `SetProp VISIBLE=1` desarchiva. NONE/FADE; WHITE/BLACK/FLASH overlay (I7); BLIND/CURTAIN/SCROLL/GRID recorte (I6); resto fade (I6) | `graphic.html` / novel MESOFF. Pista de superficies: port Android livenyan y retrom; cerrado con el manual |
 | 14 | Calc | `ok` | Evaluar expresión | | |
 | 15–16 | VarNew / VarDel | `ok` | Vars + Scope | Scope 0\|3 → globals; 1\|2 locals | Reset conserva scope 3 |
 | 17–18 | GetProp / SetProp | `ok` | Props objeto | Missing SetProp = no-op LM. `PR_ALPHA` 0–254 mezcla, 255 opaco, 256–511 aditivo (`graphic.html`). Intensidad aditiva `alpha-256`: **no confirmado**. `PR_ANGLE` (256 = 360°) y `PR_FLOATANGLE` (2π = 360°) se reescriben entre sí; el dibujo rota alrededor de `PR_OFFSET*` y voltea con `PR_FLIPH`/`PR_FLIPV`. El sentido horario es el de SDL: **no confirmado**. `PR_CLIP*` recorta el componente y sus hijos. `PR_INDEX` elige el frame GAL (0～) | `graphic.html` |
@@ -158,7 +158,7 @@ Diseño estable: **no** son bugs ni “hasta que haya 1:1”.
 | I3 | Tipografía host | ＭＳ ゴシック | Noto CJK u otra si falta | Linux/Windows sin fuentes JP |
 | I4 | `TOSCREEN*` / coords | Espacio ventana Windows | Identidad en espacio lógico | El letterbox lo resuelve el present |
 | I5 | Renderer | DirectDraw/GDI/etc. | SDL auto (sin Vulkan/OF propio) | Mantenibilidad; OF archivado |
-| I6 | Flip wipe ≠ NONE/FADE/WHITE/BLACK/FLASH | Wipe geométrico LM | El mismo fundido de superficies que `WP_FADE` (sin `unimpl`) | Predecible; wipes clip=más adelante |
+| I6 | Flip wipe ≠ NONE/FADE/WHITE/BLACK/FLASH | Wipe geométrico LM | `WP_BLIND*`/`CURTAIN*`/`SCROLL*`/`GRID*` recortan la superficie nueva. Param1/Param2 según `graphic.html`. Ancho 0 → 16 px; CURTAIN abre desde los dos bordes. El resto sigue en el fundido de `WP_FADE` | Recorte predecible sin framebuffer de atrás; máscara/mosaico más adelante |
 | I7 | WP_WHITE/BLACK/FLASH | 表→色→裏 / 白→裏 | Overlay RGBA, sin tocar `ALPHA` | `graphic.html` + present SDL |
 | I8 | TEXTSPD relativo / TXSPS | ? | Baseline 60 cps; slow ×3 | Números estables livenyan |
 | I9 | QUAKE tipo Q | ? | Hash ruido acotado | Suficiente para “temblor” |
@@ -233,7 +233,7 @@ Diseño estable: **no** son bugs ni “hasta que haya 1:1”.
 
 ### Se puede avanzar con manual + fixtures
 
-- Wipes geométricos reales (blinds/scroll) o dejar I6.
+- Wipes de máscara/mosaico, o dejar el fundido I6 para esos ids.
 - Banco GM/SF2 para MIDI, o dejar I16.
 - VFS `mem:` / `save:` + encoder GAL (SaveScreen).
 - Fixtures sintéticos extra; ampliar tabla con nuevos `unimpl:`.
@@ -266,7 +266,7 @@ Cruce de este índice y de [`LIVEMAKER-INTERFACE-REFERENCE.md`](LIVEMAKER-INTERF
 | H9 | Orden de args de `QUAKE` **no confirmado** | Qué valor es Q, W o B | El tipo de temblor se asigna a otro eje. El hash de Q es I9 y se queda |
 | H10 | `<PS>` / `{PAUSE}` + `<PG>` se funden (**inventado**). `<PG>` con `cur` vacío solo hace Clear (**experimento**, tras STOPSND). TextIns sin caracteres: `<PG>` solo Clear (**experimento**, logo y título) | Clic de página frente a Clear | Si el original pide clic, el logo o el mensaje esperan o avanzan solos |
 | H11 | `SYSMENU*` / `SAVELOAD*` solo lanzan ONNOTIFY (W16) | Permiso de menú y de save | Si además baja un flag, el menú seguiría abriéndose con solo el notify |
-| H12 | Orden de ids `WP_*` tomado de `graphic.html` (**no confirmado**, W17) | Qué wipe es WHITE, BLACK o FLASH | Un id mal leído cambia el overlay. El resto sigue en el fundido de I6 |
+| H12 | Orden de ids `WP_*` tomado de `graphic.html` (**no confirmado**, W17) | Qué wipe es WHITE, BLACK, FLASH o un recorte | Un id mal leído cambia el overlay o la tira. Máscara y mosaico siguen en el fundido de I6 |
 | H13 | `TextIns` sin caja usa un stand-in (**inventado**, W8) | Dónde cae el texto | Si el novel system no crea caja, ese texto no debería pintarse |
 | H14 | *(cerrado)* LCM angle/clip se dibujan (W11) | Transform del cinema | Si los grados o el recorte no son esos, el frame gira o se corta distinto |
 | H15 | Origen de `TOPINDEX` y el fuera de rango: **no confirmado**. Choices en base 0 y clamp: **inventado** (interface ref) | Primera fila visible y el índice que el script lee | Origen 1, o un fuera de rango sin clamp, mueve la lista y el valor devuelto |

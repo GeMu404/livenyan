@@ -984,21 +984,62 @@ pub fn run(
                     }
                     scene_canvas.set_draw_color(Color::RGB(0, 0, 0));
                     scene_canvas.clear();
-                    drawn = draw_scene(
-                        scene_canvas,
-                        &tc,
-                        &assets,
-                        &mut vm,
-                        &ordered_objects,
-                        &mut gfx,
-                        font.as_mut(),
-                        &cfg,
-                        filter,
-                        (lw, lh),
-                        debug_layout,
-                        interpolation_mode,
-                        text_scale,
-                    );
+                    if let Some(strips) = vm.geometric_wipe_strips(lw, lh) {
+                        drawn = draw_scene(
+                            scene_canvas,
+                            &tc,
+                            &assets,
+                            &mut vm,
+                            &ordered_objects,
+                            &mut gfx,
+                            font.as_mut(),
+                            &cfg,
+                            filter,
+                            (lw, lh),
+                            debug_layout,
+                            interpolation_mode,
+                            text_scale,
+                            None,
+                            Some(false),
+                        );
+                        for (x, y, w, h) in strips {
+                            drawn.extend(draw_scene(
+                                scene_canvas,
+                                &tc,
+                                &assets,
+                                &mut vm,
+                                &ordered_objects,
+                                &mut gfx,
+                                font.as_mut(),
+                                &cfg,
+                                filter,
+                                (lw, lh),
+                                debug_layout,
+                                interpolation_mode,
+                                text_scale,
+                                Some(Rect::new(x, y, w, h)),
+                                Some(true),
+                            ));
+                        }
+                    } else {
+                        drawn = draw_scene(
+                            scene_canvas,
+                            &tc,
+                            &assets,
+                            &mut vm,
+                            &ordered_objects,
+                            &mut gfx,
+                            font.as_mut(),
+                            &cfg,
+                            filter,
+                            (lw, lh),
+                            debug_layout,
+                            interpolation_mode,
+                            text_scale,
+                            None,
+                            None,
+                        );
+                    }
                     if let Some((name, choices)) = vm.modal_menu() {
                         // interface.html: FONTHOVERCOLOR solo con el cursor sobre el ítem.
                         let menu_hover = menu_hit_cached(
