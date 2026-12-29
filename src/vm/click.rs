@@ -20,6 +20,7 @@ fn kind_name(kind: Kind) -> &'static str {
         Kind::Memo => "Memo",
         Kind::Particle => "Particle",
         Kind::Fire => "Fire",
+        Kind::Wave => "Wave",
         Kind::Caption => "Caption",
         Kind::Menu => "Menu",
         Kind::Movie => "Movie",

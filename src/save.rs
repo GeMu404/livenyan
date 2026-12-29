@@ -655,6 +655,7 @@ fn kind_from_saved(kind: u8, other: u8) -> Kind {
         _ if other == crate::lsb::CmdType::MemoNew as u8 => Kind::Memo,
         _ if other == crate::lsb::CmdType::ParticleNew as u8 => Kind::Particle,
         _ if other == crate::lsb::CmdType::FireNew as u8 => Kind::Fire,
+        _ if other == crate::lsb::CmdType::WaveNew as u8 => Kind::Wave,
         _ => Kind::Other(other),
     }
 }

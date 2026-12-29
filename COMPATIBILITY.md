@@ -109,7 +109,7 @@ Ids: `src/lsb/names.rs`. Parse: `src/lsb/mod.rs`.
 | 46 | DoEvent | `ok` | Despachar cola / yield | | |
 | 47 | ClrRead | `ok` | Olvidar TextIns leídos | | |
 | 48 | MapImgNew | `ok` | Imagen mapa | | |
-| 49 | WaveNew | `placeholder` | Wave | Objeto vacío | |
+| 49 | WaveNew | `ok` / `interpretación` | Wave | Los hijos se desplazan en X. AMP, WAVELEN y DELAY (`graphic.html`). La senoide es **interpretación livenyan** | `graphic.html` |
 | 50–54 | Tile / Slider / Scrollbar / Gauge / CGCaption | `ok` / `partial` | UI | Scrollbar/menú: interface ref | |
 | 55 | MediaPlay | `ok` / `partial` | Play media | | |
 | 56 | PrevMenuNew | `ok` | PrevMenu .lpm | | |
@@ -177,7 +177,7 @@ Diseño estable: **no** son bugs ni “hasta que haya 1:1”.
 | W1 | *(cerrado → I6/I7)* | — | — | — |
 | W2 | *(cerrado → I12)* | — | — | — |
 | W3 | Cinema sin LCM | Placeholder ms | **temporal** | LCM + duración real |
-| W4 | Wave | Empty obj | **interpretación** no-op FX | Opcional: FX real. Particle y Fire ya se dibujan |
+| W4 | *(cerrado)* Particle/Fire/Wave/Memo | — | — | Wave deforma a los hijos; la fórmula sigue siendo interpretación |
 | W5 | SAVESCREEN | GaleX on-demand | `ok` / **interpretación** | Readback **solo** si hay pedido; TRUE diferido hasta render; encode zlib en CPU |
 | W5b | COPYFILE | mem:/save:/host | `ok` | calc.html; VFS `mem_files` + blob en `save.dat` |
 | W6 | SETWALLPAPER / tag | `false` / ignore + warn | interpretación “no wallpaper host” | Opcional API DE |

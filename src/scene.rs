@@ -35,6 +35,7 @@ pub fn cmd_from_kind(kind: Kind) -> u8 {
         Kind::Memo => CmdType::MemoNew as u8,
         Kind::Particle => CmdType::ParticleNew as u8,
         Kind::Fire => CmdType::FireNew as u8,
+        Kind::Wave => CmdType::WaveNew as u8,
         Kind::Caption => CmdType::Caption as u8,
         Kind::Slider => CmdType::SliderNew as u8,
         Kind::Menu => CmdType::Menu as u8,
@@ -65,6 +66,7 @@ pub enum Kind {
     Memo,
     Particle,
     Fire,
+    Wave,
     Caption,
     Menu,
     Movie,
@@ -121,6 +123,7 @@ impl Kind {
             CmdType::MemoNew => Kind::Memo,
             CmdType::ParticleNew => Kind::Particle,
             CmdType::FireNew => Kind::Fire,
+            CmdType::WaveNew => Kind::Wave,
             CmdType::Caption | CmdType::CGCaption => Kind::Caption,
             CmdType::SliderNew | CmdType::ScrollbarNew | CmdType::GaugeNew => Kind::Slider,
             CmdType::Menu | CmdType::PrevMenuNew => Kind::Menu,
@@ -477,6 +480,10 @@ pub struct Scene {
     cohort: u64,
     seq: u64,
     pub motions: Vec<Motion>,
+    /// Reloj de las ondas. Lo escribe `update`.
+    now: f64,
+    /// Fase congelada de una onda en pausa.
+    wave_hold: HashMap<String, f64>,
 }
 
 impl Default for Scene {
@@ -487,6 +494,8 @@ impl Default for Scene {
             cohort: 0,
             seq: 0,
             motions: Vec::new(),
+            now: 0.0,
+            wave_hold: HashMap::new(),
         }
     }
 }
@@ -1042,8 +1051,39 @@ impl Scene {
         ))
     }
 
-    /// Posición absoluta sumando las de los padres.
-    pub fn abs_pos(&self, o: &Obj) -> (f64, f64) {
+    /// Desplazamiento horizontal de las ondas ancestro.
+    /// `graphic.html`: AMP es la altura y WAVELEN la distancia entre ondas.
+    /// La senoide y el uso de Y absoluta son **interpretación livenyan**.
+    pub fn wave_shift(&self, o: &Obj) -> f64 {
+        let (_, y) = self.abs_pos_raw(o);
+        let mut shift = 0.0;
+        let mut parent = o.str(Prop::PARENT);
+        let mut guard = 0;
+        while !parent.is_empty() && guard < 32 {
+            let Some(ancestor) = self.live_ref(&parent) else {
+                break;
+            };
+            if ancestor.kind == Kind::Wave {
+                let amp = ancestor.int(Prop::AMP, 0) as f64;
+                let len = ancestor.int(Prop::WAVELEN, 0) as f64;
+                let delay = ancestor.int(Prop::DELAY, 0) as f64;
+                if amp != 0.0 && len > 0.0 {
+                    let clock = self
+                        .wave_hold
+                        .get(&ancestor.name)
+                        .copied()
+                        .unwrap_or(self.now);
+                    let phase = if delay > 0.0 { clock / delay } else { 0.0 };
+                    shift += amp * (std::f64::consts::TAU * (y / len + phase)).sin();
+                }
+            }
+            parent = ancestor.str(Prop::PARENT);
+            guard += 1;
+        }
+        shift
+    }
+
+    fn abs_pos_raw(&self, o: &Obj) -> (f64, f64) {
         let mut x = o.int(Prop::LEFT, 0) as f64;
         let mut y = o.int(Prop::TOP, 0) as f64;
         let mut p = o.str(Prop::PARENT);
@@ -1059,6 +1099,13 @@ impl Scene {
             }
             guard += 1;
         }
+        (x, y)
+    }
+
+    /// Posición absoluta sumando las de los padres.
+    pub fn abs_pos(&self, o: &Obj) -> (f64, f64) {
+        let (mut x, y) = self.abs_pos_raw(o);
+        x += self.wave_shift(o);
         (x, y)
     }
 
@@ -1173,6 +1220,26 @@ impl Scene {
 
     /// Avanza las animaciones de propiedades.
     pub fn update(&mut self, now: f64) {
+        self.now = now;
+        let waves: Vec<String> = self
+            .slots
+            .iter()
+            .filter_map(|(name, slot)| match slot {
+                Slot::Live(object) if object.kind == Kind::Wave => Some(name.clone()),
+                _ => None,
+            })
+            .collect();
+        for name in waves {
+            let paused = self.live_ref(&name).is_some_and(|object| {
+                object.get(Prop::PAUSED).is_some_and(Value::truthy)
+                    || object.get(Prop::ANIPAUSED).is_some_and(Value::truthy)
+            });
+            if paused {
+                self.wave_hold.entry(name).or_insert(now);
+            } else {
+                self.wave_hold.remove(&name);
+            }
+        }
         let mut done = vec![];
         for (i, m) in self.motions.iter().enumerate() {
             if m.paused && now.is_finite() {
@@ -1288,6 +1355,34 @@ mod tests {
         assert_eq!(menu_visible_range(30, 10, 100), 20..30);
         assert_eq!(menu_visible_range(3, 10, 2), 0..3);
         assert_eq!(menu_visible_range(30, 0, 12), 0..30);
+    }
+
+    #[test]
+    fn wave_shifts_a_child_sideways() {
+        let mut scene = Scene::default();
+        scene.create(
+            "wave",
+            Kind::Wave,
+            HashMap::from([
+                (Prop::AMP, Value::Int(10)),
+                (Prop::WAVELEN, Value::Int(40)),
+                (Prop::DELAY, Value::Int(1000)),
+            ]),
+        );
+        scene.create(
+            "chip",
+            Kind::Box,
+            HashMap::from([
+                (Prop::PARENT, Value::Str("wave".into())),
+                (Prop::LEFT, Value::Int(20)),
+                (Prop::TOP, Value::Int(10)),
+            ]),
+        );
+        scene.update(0.0);
+        let (x0, _) = scene.abs_pos(scene.get("chip").unwrap());
+        scene.update(250.0);
+        let (x1, _) = scene.abs_pos(scene.get("chip").unwrap());
+        assert!((x0 - 20.0).abs() > 0.1 || (x1 - x0).abs() > 0.1);
     }
 
     #[test]

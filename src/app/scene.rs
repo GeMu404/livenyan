@@ -1038,7 +1038,7 @@ pub(super) fn draw_scene(
                 Kind::Message | Kind::Edit | Kind::Memo | Kind::Caption => {
                     Color::RGB(100, 255, 120)
                 }
-                Kind::Particle | Kind::Fire => Color::RGB(180, 220, 255),
+                Kind::Particle | Kind::Fire | Kind::Wave => Color::RGB(180, 220, 255),
                 Kind::Box => Color::RGB(255, 90, 80),
                 Kind::Other(_) => Color::RGB(220, 220, 220),
             };

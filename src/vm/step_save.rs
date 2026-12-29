@@ -239,6 +239,7 @@ fn kind_tag(kind: Kind) -> (u8, u8) {
         Kind::Memo => (255, CmdType::MemoNew as u8),
         Kind::Particle => (255, CmdType::ParticleNew as u8),
         Kind::Fire => (255, CmdType::FireNew as u8),
+        Kind::Wave => (255, CmdType::WaveNew as u8),
         Kind::Other(cmd) => (255, cmd),
     }
 }
@@ -258,6 +259,7 @@ fn kind_from_tag(kind: u8, other: u8) -> Kind {
         _ if other == CmdType::MemoNew as u8 => Kind::Memo,
         _ if other == CmdType::ParticleNew as u8 => Kind::Particle,
         _ if other == CmdType::FireNew as u8 => Kind::Fire,
+        _ if other == CmdType::WaveNew as u8 => Kind::Wave,
         _ => Kind::Other(other),
     }
 }

@@ -160,12 +160,6 @@ impl Vm {
         } else {
             self.timers.remove(&name);
         }
-        if kind == CmdType::WaveNew {
-            self.warn(
-                &format!("unimpl:cmd {} (placeholder)", c.name()),
-                &format!("{} only creates a placeholder object", c.name()),
-            );
-        }
         if log::log_enabled!(log::Level::Debug) {
             for (p, v) in &props {
                 if crate::lsb::prop_name(*p).starts_with("ON") {
