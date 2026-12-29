@@ -144,8 +144,18 @@ impl Db {
                 Value::Bool(true)
             }
             // calc.html: DBClearRecord borra los registros y deja los campos.
+            // Nombre omitido: tabla activa. Nombre que no existe: FALSE, sin
+            // caer a la activa (el fallback de `split` borraría otra tabla).
             Func::DBCLEARRECORD => {
-                let (t, _) = self.split(a);
+                let t = if a.is_empty() {
+                    self.active.clone()
+                } else {
+                    let name = s(a, 0);
+                    if !self.tables.contains_key(&name) {
+                        return Some(Value::Bool(false));
+                    }
+                    name
+                };
                 let Some(tb) = self.tables.get_mut(&t) else {
                     return Some(Value::Bool(false));
                 };
@@ -364,5 +374,29 @@ mod tests {
         );
         assert!(db.tables.is_empty());
         assert!(db.active.is_empty());
+    }
+
+    #[test]
+    fn clear_record_unknown_name_does_not_touch_the_active_table() {
+        let mut db = Db::default();
+        let load = |_: &str| None;
+        db.call(Func::DBCREATETABLE, &[Value::Str("t".into())], &load);
+        db.call(Func::DBINSERT, &[Value::Str("t".into())], &load);
+        assert_eq!(
+            db.call(Func::DBCLEARRECORD, &[Value::Str("nope".into())], &load),
+            Some(Value::Bool(false))
+        );
+        assert_eq!(
+            db.call(Func::DBRECORDCOUNT, &[Value::Str("t".into())], &load),
+            Some(Value::Int(1))
+        );
+        assert_eq!(
+            db.call(Func::DBCLEARRECORD, &[], &load),
+            Some(Value::Bool(true))
+        );
+        assert_eq!(
+            db.call(Func::DBRECORDCOUNT, &[Value::Str("t".into())], &load),
+            Some(Value::Int(0))
+        );
     }
 }
