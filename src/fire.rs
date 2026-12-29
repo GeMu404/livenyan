@@ -3,6 +3,10 @@
 //! `graphic.html`: `PR_POWER` es la intensidad (guía 0–220) y
 //! `PR_ORIGWIDTH`/`PR_ORIGHEIGHT` por el zoom dan el tamaño dibujado.
 //! La difusión, la paleta y el paso de 40 ms son **interpretación livenyan**.
+//! Tope de lado 1024: el producto `w * h` no puede desbordar el búfer.
+
+/// Tope de lado del búfer de calor. **interpretación livenyan** (el manual calla).
+pub const MAX_SIDE: u32 = 1024;
 
 #[derive(Clone, Debug)]
 pub struct Fire {
@@ -16,9 +20,9 @@ pub struct Fire {
 
 impl Fire {
     pub fn new(w: u32, h: u32, seed: u64, now: f64) -> Self {
-        let w = w.max(1);
-        let h = h.max(2);
-        let n = (w * h) as usize;
+        let w = w.clamp(1, MAX_SIDE);
+        let h = h.clamp(2, MAX_SIDE);
+        let n = (w as usize) * (h as usize);
         let mut fire = Self {
             w,
             h,
@@ -110,5 +114,14 @@ mod tests {
         }
         assert!(high.peak() > low.peak());
         assert!(high.rgba().chunks(4).any(|px| px[3] > 0));
+    }
+
+    #[test]
+    fn huge_origin_stays_inside_the_buffer() {
+        let fire = Fire::new(u32::MAX, u32::MAX, 1, 0.0);
+        assert_eq!(fire.w, MAX_SIDE);
+        assert_eq!(fire.h, MAX_SIDE);
+        assert_eq!(fire.heat.len(), (MAX_SIDE as usize) * (MAX_SIDE as usize));
+        assert_eq!(fire.rgba().len(), fire.heat.len() * 4);
     }
 }

@@ -1305,8 +1305,16 @@ impl Vm {
                 let h = o.int(Prop::ORIGHEIGHT, 0);
                 // Sin tamaño de origen el manual calla. 8×8: **no confirmado**.
                 (
-                    if w > 0 { w as u32 } else { 8 },
-                    if h > 0 { h as u32 } else { 8 },
+                    if w > 0 {
+                        u32::try_from(w).unwrap_or(u32::MAX)
+                    } else {
+                        8
+                    },
+                    if h > 0 {
+                        u32::try_from(h).unwrap_or(u32::MAX)
+                    } else {
+                        8
+                    },
                 )
             })
             .unwrap_or((8, 8));
