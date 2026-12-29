@@ -3,13 +3,21 @@ use super::{
     estimated_texture_bytes, gal_animation_frame, image_texture_cache_evictions,
     inferred_mask_group, interpolation_group_key, is_toolbar_visible, menu_content_rows,
     menu_geometry, menu_geometry_with_width, menu_hit, menu_hit_rows, menu_scrollbar_geometry,
-    picture_present_floor, should_interpolate_gal, toolbar_contains, toolbar_hit,
-    toolbar_in_reveal_strip, update_toolbar_open, waits_for_picture,
+    motion_ignores_host_alpha, picture_present_floor, should_interpolate_gal, toolbar_contains,
+    toolbar_hit, toolbar_in_reveal_strip, update_toolbar_open, waits_for_picture,
 };
 use crate::interpolation::InterpolationMode;
 use crate::lsb::{Prop, expr::Value};
 use crate::scene::{Kind, Scene};
 use std::collections::{HashMap, HashSet};
+
+#[test]
+fn motion_source_ignores_the_host_alpha() {
+    assert!(motion_ignores_host_alpha("accion.lmt"));
+    assert!(motion_ignores_host_alpha("ACCION.LMT"));
+    assert!(!motion_ignores_host_alpha("fondo.gal"));
+    assert!(!motion_ignores_host_alpha("escena.lcm"));
+}
 
 #[test]
 fn scene_cut_waits_for_the_picture_not_the_map() {

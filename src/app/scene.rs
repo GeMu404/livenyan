@@ -453,6 +453,11 @@ pub(super) fn scene_images_ready(assets: &Assets, vm: &Vm, ordered_objects: &[Ob
     true
 }
 
+/// `graphic.html` / `interface.html` / `text.html`: SOURCE `.lmt` ignora el ALPHA del host.
+pub(super) fn motion_ignores_host_alpha(source: &str) -> bool {
+    source.to_ascii_lowercase().ends_with(".lmt")
+}
+
 pub(super) fn gal_animation_frame(delays: &[u32], elapsed_ms: f64) -> Option<usize> {
     if delays.len() < 2 {
         return None;
@@ -877,7 +882,12 @@ pub(super) fn draw_scene(
         // NAME vacío en QUAKE = todos los objetos (script.html).
         let (qx, qy) = vm.quake_draw_offset(&o.name);
         let (x, y) = (x0 + qx, y0 + qy);
-        let mut alpha = o.int(Prop::ALPHA, 255).clamp(0, 255) as u8;
+        // SOURCE de moción: el manual ignora el ALPHA del host (graphic/interface/text.html).
+        let mut alpha = if motion_ignores_host_alpha(&o.str(Prop::SOURCE)) {
+            255
+        } else {
+            o.int(Prop::ALPHA, 255).clamp(0, 255) as u8
+        };
         if let Some(factor) = vm.wipe_alpha_factor(&o.name) {
             alpha = (f64::from(alpha) * factor).round().clamp(0.0, 255.0) as u8;
         }
