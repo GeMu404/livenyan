@@ -1793,6 +1793,7 @@ impl Vm {
                     .get(&ev.obj)
                     .is_some_and(|o| o.get(Prop::RCLICKSCRAP).is_some_and(Value::truthy)),
                 Prop::ONCLOSING => self.component_auto_scrap(&ev.obj),
+                Prop::ONPLAYEND => self.component_play_auto_scrap(&ev.obj),
                 _ => false,
             };
             let saved = std::mem::replace(&mut self.state, State::Running);
@@ -2450,6 +2451,22 @@ impl Vm {
         self.scene
             .get(name)
             .is_some_and(|o| o.get(Prop::AUTOSCRAP).is_some_and(Value::truthy))
+    }
+
+    /// `graphic.html` / `media.html` PR_AUTOSCRAP: TRUE y REPEAT FALSE borran
+    /// el componente al último frame. Solo vale con SOURCE.
+    pub(crate) fn component_play_auto_scrap(&self, name: &str) -> bool {
+        self.scene.get(name).is_some_and(|o| {
+            o.get(Prop::AUTOSCRAP).is_some_and(Value::truthy)
+                && !o.get(Prop::REPEAT).is_some_and(Value::truthy)
+                && !o.str(Prop::SOURCE).trim().is_empty()
+        })
+    }
+
+    pub(crate) fn scrap_after_play(&mut self, name: &str, handled: bool) {
+        if !handled && self.component_play_auto_scrap(name) {
+            self.scrap_component(name);
+        }
     }
 
     fn scrap_component(&mut self, name: &str) {

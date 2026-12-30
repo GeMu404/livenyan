@@ -680,7 +680,8 @@ impl Vm {
                 }
             }
             if done {
-                self.fire(&n, Prop::ONPLAYEND, vec![]);
+                let handled = self.fire(&n, Prop::ONPLAYEND, vec![]);
+                self.scrap_after_play(&n, handled);
             }
         }
     }
@@ -720,7 +721,8 @@ impl Vm {
             if let Some(o) = self.scene.get_mut(&n) {
                 o.props.insert(Prop::PLAYING, Value::Bool(false));
             }
-            self.fire(&n, Prop::ONPLAYEND, vec![]);
+            let handled = self.fire(&n, Prop::ONPLAYEND, vec![]);
+            self.scrap_after_play(&n, handled);
         }
     }
 
@@ -866,7 +868,8 @@ impl Vm {
                 if let Some(o) = self.scene.get_mut(&name) {
                     o.props.insert(Prop::PLAYING, Value::Bool(false));
                 }
-                self.fire(&name, Prop::ONPLAYEND, vec![]);
+                let handled = self.fire(&name, Prop::ONPLAYEND, vec![]);
+                self.scrap_after_play(&name, handled);
             }
         }
     }
@@ -1122,6 +1125,7 @@ mod tests {
             "once",
             Kind::Image,
             HashMap::from([
+                (Prop::SOURCE, Value::Str("clip.lcm".into())),
                 (Prop::REPEAT, Value::Bool(false)),
                 (Prop::ONPLAYEND, Value::Str("ended.lsb".into())),
             ]),
@@ -1146,6 +1150,21 @@ mod tests {
             vm.cinema("once").unwrap().texts_at(vm.now)[0].value,
             "10:42"
         );
+
+        vm.scene.create(
+            "scrap",
+            Kind::Image,
+            HashMap::from([
+                (Prop::SOURCE, Value::Str("clip.lcm".into())),
+                (Prop::REPEAT, Value::Bool(false)),
+                (Prop::AUTOSCRAP, Value::Bool(true)),
+            ]),
+        );
+        vm.now = 8_000.0;
+        vm.start_lcm_movie("scrap", digit_movie());
+        vm.now = 8_000.0 + duration + frame;
+        vm.update_cinemas();
+        assert!(vm.scene.get("scrap").is_none());
     }
 
     #[test]
