@@ -119,6 +119,8 @@ fn evict_image_texture_sources(gfx: &mut Gfx, sources: &[String]) {
         gfx.images
             .retain(|key, _| key != source && !key.starts_with(&frame_prefix));
         gfx.image_texture_cache.remove(source);
+        gfx.animation_texture_frames
+            .retain(|key, _| key != source && !key.starts_with(&frame_prefix));
         gfx.animation_delays.remove(source);
         log::debug!("evicted cached image textures for {source}");
     }

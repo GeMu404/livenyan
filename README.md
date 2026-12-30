@@ -92,7 +92,10 @@ El audio del WMV no se reproduce.
 Los archivos de video se leen al iniciar cada reproducción y no se retienen
 en la caché CPU de assets.
 
-Imágenes y frames GAL comparten una caché GPU LRU de 256 MiB.
+Las texturas SDL de imágenes comparten una caché GPU LRU.
+Los cuadros GAL animados actualizan texturas reutilizables por objeto
+(dos slots cuando hay fundido), en vez de crear y destruir una textura
+SDL por cuadro. El presupuesto LRU de texturas no es un límite global de RAM.
 Las decodificaciones de imágenes se ejecutan de a una para no superponer
 sus buffers temporales; scripts y audio siguen en el pool de workers.
 La caché CPU aplica LRU también a scripts parseados.

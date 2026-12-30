@@ -42,6 +42,13 @@ pub struct Audio {
     last_gain_update: Instant,
 }
 
+pub struct AudioMemoryStats {
+    pub channels: usize,
+    pub pending_plays: usize,
+    pub pcm_bytes: usize,
+    pub queued_bytes: usize,
+}
+
 const GAIN_SMOOTHING: Duration = Duration::from_millis(25);
 
 fn faded_gain(start_gain: f32, elapsed: Duration, duration: Duration) -> Option<f32> {
@@ -136,6 +143,32 @@ fn next_loop_chunk(samples: &[i16], cursor: &mut usize, sample_count: usize) -> 
 }
 
 impl Audio {
+    pub fn memory_stats(&self) -> Result<AudioMemoryStats, String> {
+        let mut pcm_allocations = std::collections::HashSet::new();
+        let mut pcm_bytes = 0usize;
+        let mut queued_bytes = 0usize;
+        for (channel, playback) in &self.chans {
+            let identity = Arc::as_ptr(&playback.pcm) as usize;
+            if pcm_allocations.insert(identity) {
+                pcm_bytes = pcm_bytes.saturating_add(playback.pcm.samples.len() * 2);
+            }
+            let queued = playback
+                .stream
+                .queued_bytes()
+                .map_err(|error| format!("audio channel {channel:?}: {error}"))?;
+            let queued = usize::try_from(queued).map_err(|_| {
+                format!("audio channel {channel:?} reported invalid queue size {queued}")
+            })?;
+            queued_bytes = queued_bytes.saturating_add(queued);
+        }
+        Ok(AudioMemoryStats {
+            channels: self.chans.len(),
+            pending_plays: self.pending.len(),
+            pcm_bytes,
+            queued_bytes,
+        })
+    }
+
     pub fn new(sub: AudioSubsystem, master: f32) -> Result<Self, String> {
         let device = sub
             .open_playback_device(&AudioSpec {

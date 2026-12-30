@@ -248,8 +248,7 @@ fn upload_decoded_image(
     let pixels_per_frame = (img.w as usize)
         .saturating_mul(img.h as usize)
         .saturating_mul(4);
-    let estimated_bytes = pixels_per_frame.saturating_mul(img.frames.len().saturating_add(1));
-    make_image_texture_cache_room(gfx, estimated_bytes, &key);
+    make_image_texture_cache_room(gfx, pixels_per_frame, &key);
     gfx.animation_delays.insert(key.clone(), img.delays.clone());
     if log::log_enabled!(log::Level::Debug) {
         let n = (img.w * img.h).max(1) as u64;
@@ -277,20 +276,8 @@ fn upload_decoded_image(
         );
     }
     let t = upload(tc, img.w, img.h, &img.rgba, filter)?;
-    let mut uploaded_bytes = pixels_per_frame;
     gfx.images.insert(key.clone(), (t, img.w, img.h));
-    for (i, frame) in img.frames.iter().enumerate() {
-        match upload_with_error(tc, img.w, img.h, frame, filter) {
-            Ok(texture) => {
-                gfx.images
-                    .insert(format!("{key}#{}", i + 1), (texture, img.w, img.h));
-                uploaded_bytes = uploaded_bytes.saturating_add(pixels_per_frame);
-            }
-            Err(error) => {
-                log::warn!("cannot cache GAL texture {key} frame {}: {error}", i + 1);
-            }
-        }
-    }
+    let uploaded_bytes = pixels_per_frame;
     gfx.image_texture_cache_clock = gfx.image_texture_cache_clock.saturating_add(1);
     let last_used = gfx.image_texture_cache_clock;
     gfx.image_texture_cache.insert(
@@ -313,6 +300,76 @@ fn upload_decoded_image(
             "texture {key}: {} animation frames, delays {:?}",
             img.frames.len() + 1,
             img.delays
+        );
+    }
+    Some(key)
+}
+
+fn upload_animation_frame(
+    tc: &TextureCreator<WindowContext>,
+    assets: &Assets,
+    gfx: &mut Gfx,
+    source: &str,
+    owner: &str,
+    frame: usize,
+    slot: usize,
+    filter: ScaleMode,
+) -> Option<String> {
+    if frame == 0 {
+        return Some(source.to_string());
+    }
+    let key = format!("{source}#anim:{owner}:slot{slot}");
+    if gfx.images.contains_key(&key)
+        && gfx
+            .animation_texture_frames
+            .get(&key)
+            .is_some_and(|cached_frame| *cached_frame == frame)
+    {
+        return Some(key);
+    }
+    let Some(Asset::Image(image)) = assets.try_get(source) else {
+        return None;
+    };
+    let Some(pixels) = image.frames.get(frame - 1) else {
+        return None;
+    };
+    let bytes = estimated_texture_bytes(image.w, image.h);
+    if let Some((texture, _, _)) = gfx.images.get_mut(&key) {
+        if let Err(error) = texture.update(None, pixels, (image.w * 4) as usize) {
+            log::warn!("cannot update GAL texture {source} animation slot {slot}: {error}");
+            return None;
+        }
+    } else {
+        make_image_texture_cache_room(gfx, bytes, source);
+        let texture = match upload_with_error(tc, image.w, image.h, pixels, filter) {
+            Ok(texture) => texture,
+            Err(error) => {
+                log::warn!("cannot upload GAL texture {source} animation slot {slot}: {error}");
+                return None;
+            }
+        };
+        gfx.images.insert(key.clone(), (texture, image.w, image.h));
+        gfx.image_texture_cache_clock = gfx.image_texture_cache_clock.saturating_add(1);
+        let last_used = gfx.image_texture_cache_clock;
+        let entry =
+            gfx.image_texture_cache
+                .entry(source.to_string())
+                .or_insert(ImageTextureCacheEntry {
+                    bytes: 0,
+                    last_used,
+                });
+        entry.bytes = entry.bytes.saturating_add(bytes);
+        entry.last_used = last_used;
+    }
+    gfx.animation_texture_frames.insert(key.clone(), frame);
+    gfx.image_texture_used_this_frame.insert(source.to_string());
+    if let Some(entry) = gfx.image_texture_cache.get(source)
+        && entry.bytes > IMAGE_TEXTURE_CACHE_LIMIT_BYTES
+    {
+        log::warn!(
+            "image texture set {source} uses {} MiB, exceeding the {} MiB GPU cache budget",
+            entry.bytes / (1024 * 1024),
+            IMAGE_TEXTURE_CACHE_LIMIT_BYTES / (1024 * 1024)
         );
     }
     Some(key)
@@ -1163,7 +1220,7 @@ pub(super) fn draw_scene(
             )
         }) {
             let mut rendered = 0;
-            for sprite in sprites {
+            for (sprite_index, sprite) in sprites.into_iter().enumerate() {
                 let Some(key) = image_for(tc, assets, vm, gfx, &sprite.media, filter) else {
                     continue;
                 };
@@ -1175,11 +1232,14 @@ pub(super) fn draw_scene(
                     }
                     _ => None,
                 };
-                let frame_key = frame
-                    .filter(|frame| *frame > 0)
-                    .map(|frame| format!("{key}#{frame}"))
-                    .filter(|key| gfx.images.contains_key(key))
-                    .unwrap_or(key);
+                let frame_key = match frame.filter(|frame| *frame > 0) {
+                    Some(frame) => {
+                        let owner = format!("{}:cinema:{sprite_index}", o.name);
+                        upload_animation_frame(tc, assets, gfx, &key, &owner, frame, 0, filter)
+                            .unwrap_or(key)
+                    }
+                    None => key,
+                };
                 let Some((texture, iw, ih)) = gfx.images.get_mut(&frame_key) else {
                     continue;
                 };
@@ -1342,13 +1402,13 @@ pub(super) fn draw_scene(
                     continue;
                 };
                 let frame = o.display_frame();
-                let fkey = format!("{key}#{frame}");
-                let has_frame = frame == 0 || gfx.images.contains_key(&fkey);
-                let current_key = if frame > 0 && has_frame {
-                    fkey
+                let current_key = if frame > 0 {
+                    upload_animation_frame(tc, assets, gfx, &key, &o.name, frame, 0, filter)
+                        .unwrap_or_else(|| key.clone())
                 } else {
                     key.clone()
                 };
+                let has_frame = o.frame == 0 || current_key != key;
                 let (iw, ih) = gfx
                     .images
                     .get(&current_key)
@@ -1387,16 +1447,32 @@ pub(super) fn draw_scene(
                     None
                 };
                 let (current_frame, next_frame, progress) = blend.unwrap_or((frame, frame, 0.0));
-                let current_key = if current_frame == 0 {
-                    key.clone()
+                let current_key = if current_frame > 0 {
+                    upload_animation_frame(tc, assets, gfx, &key, &o.name, current_frame, 0, filter)
+                        .unwrap_or_else(|| key.clone())
                 } else {
-                    format!("{key}#{current_frame}")
+                    key.clone()
                 };
+                let current_frame_ready = current_frame == 0 || current_key != key;
                 let crossfade_key = format!("{key}:{current_frame}:{next_frame}");
                 let crossfade_active = interpolation_mode == InterpolationMode::Crossfade
                     && progress > 0.0
                     && next_frame != current_frame;
+                let next_key = if crossfade_active {
+                    if next_frame == 0 {
+                        Some(key.clone())
+                    } else {
+                        upload_animation_frame(
+                            tc, assets, gfx, &key, &o.name, next_frame, 1, filter,
+                        )
+                    }
+                } else {
+                    None
+                };
+                let next_frame_ready = !crossfade_active || next_key.is_some();
                 let crossfade_safe = crossfade_active
+                    && current_frame_ready
+                    && next_frame_ready
                     && alpha == u8::MAX
                     && !additive
                     && *gfx
@@ -1466,12 +1542,10 @@ pub(super) fn draw_scene(
                     }
                 }
                 if crossfade_safe {
-                    let next_key = if next_frame == 0 {
-                        key.clone()
-                    } else {
-                        format!("{key}#{next_frame}")
-                    };
-                    if let Some((texture, _, _)) = gfx.images.get_mut(&next_key) {
+                    if let Some((texture, _, _)) = next_key
+                        .as_ref()
+                        .and_then(|next_key| gfx.images.get_mut(next_key))
+                    {
                         texture.set_color_mod(brightness_rgb, brightness_rgb, brightness_rgb);
                         apply_texture_alpha(
                             texture,
@@ -1816,11 +1890,14 @@ pub(super) fn draw_scene(
                         }
                         _ => None,
                     };
-                    let frame_key = frame
-                        .filter(|frame| *frame > 0)
-                        .map(|frame| format!("{key}#{frame}"))
-                        .filter(|key| gfx.images.contains_key(key))
-                        .unwrap_or(key);
+                    let frame_key = match frame.filter(|frame| *frame > 0) {
+                        Some(frame) => {
+                            let owner = format!("{}:menu:{i}", o.name);
+                            upload_animation_frame(tc, assets, gfx, &key, &owner, frame, 0, filter)
+                                .unwrap_or(key)
+                        }
+                        None => key,
+                    };
                     let (t, iw, ih) = gfx.images.get_mut(&frame_key).unwrap();
                     apply_texture_alpha(t, alpha, additive);
                     let _ = canvas.copy(

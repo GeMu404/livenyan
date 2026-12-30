@@ -43,13 +43,14 @@ use present::*;
 use scene::*;
 use toolbar::*;
 
-const IMAGE_TEXTURE_CACHE_LIMIT_BYTES: usize = 256 * 1024 * 1024;
+const IMAGE_TEXTURE_CACHE_LIMIT_BYTES: usize = 128 * 1024 * 1024;
 
 struct Gfx {
     images: HashMap<String, (Texture, u32, u32)>,
     image_texture_cache: HashMap<String, ImageTextureCacheEntry>,
     image_texture_cache_clock: u64,
     image_texture_used_this_frame: HashSet<String>,
+    animation_texture_frames: HashMap<String, usize>,
     video_textures: HashMap<String, (Texture, u64, u64, u32, u32)>,
     video_previous_textures: HashMap<String, (u64, u64, Texture, u32, u32)>,
     texts: HashMap<String, (u64, usize, Texture)>,
@@ -347,6 +348,7 @@ pub fn run(
         image_texture_cache: HashMap::new(),
         image_texture_cache_clock: 0,
         image_texture_used_this_frame: HashSet::new(),
+        animation_texture_frames: HashMap::new(),
         video_textures: HashMap::new(),
         video_previous_textures: HashMap::new(),
         texts: HashMap::new(),
@@ -1177,9 +1179,10 @@ pub fn run(
                 .saturating_add(stats.video_bytes)
                 .saturating_add(stats.ui_bytes)
                 .saturating_add(stats.render_target_bytes);
+            let (asset_cache_bytes, asset_cache_limit_bytes) = assets.cache_usage();
             let mib = |bytes: usize| bytes as f64 / (1024.0 * 1024.0);
             log::info!(
-                "estimated GPU textures: total {:.1} MiB | GAL/images {:.1} MiB ({} textures) | video {:.1} MiB ({} textures) | UI/text {:.1} MiB ({} textures) | scene target {:.1} MiB",
+                "estimated GPU textures: total {:.1} MiB | GAL/images {:.1} MiB ({} textures) | video {:.1} MiB ({} textures) | UI/text {:.1} MiB ({} textures) | scene target {:.1} MiB | CPU asset cache {:.1}/{:.1} MiB",
                 mib(total_bytes),
                 mib(stats.image_bytes),
                 stats.image_count,
@@ -1187,8 +1190,22 @@ pub fn run(
                 stats.video_count,
                 mib(stats.ui_bytes),
                 stats.ui_count,
-                mib(stats.render_target_bytes)
+                mib(stats.render_target_bytes),
+                mib(asset_cache_bytes),
+                mib(asset_cache_limit_bytes)
             );
+            if let Some(audio) = audio.as_ref() {
+                match audio.memory_stats() {
+                    Ok(stats) => log::info!(
+                        "audio memory: {} active channels, {} pending plays | unique retained PCM {:.1} MiB | SDL queued {:.1} MiB",
+                        stats.channels,
+                        stats.pending_plays,
+                        mib(stats.pcm_bytes),
+                        mib(stats.queued_bytes)
+                    ),
+                    Err(error) => log::warn!("cannot collect audio memory stats: {error}"),
+                }
+            }
         }
         frame += 1;
         if log::log_enabled!(log::Level::Debug) {
