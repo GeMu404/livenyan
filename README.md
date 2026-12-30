@@ -86,7 +86,7 @@ sigue en sus cajas, con el mismo formato que el render normal.
 
 Los `Movie` WMV se decodifican con `ffmpeg` en el `PATH`.
 Repetición, pausa y stop siguen las props y comandos del script.
-Se respetan los timestamps; no se fuerza 30 FPS.
+Se respetan los timestamps. Si showinfo no da `pts_time`, el clip sigue a 30 fps.
 El VM guarda un búfer acotado alrededor del playhead.
 El audio del WMV no se reproduce.
 Los archivos de video se leen al iniciar cada reproducción y no se retienen

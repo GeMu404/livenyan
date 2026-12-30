@@ -81,7 +81,7 @@ Ids: `src/lsb/names.rs`. Parse: `src/lsb/mod.rs`.
 | 7 | Wait | `ok` / `no confirmado` | Espera tiempo / cond | Implementado; Wait 0 edge | Comentarios en `step_wait` |
 | 8–10 | BoxNew / ImgNew / MesNew | `ok` / `no confirmado` | Crear componentes | `step_obj_new`. Recrear un visual conserva el anterior como `nombre_2` (manual calla; pista livemaker_player `16DA58`). Imagen y tile: `PR_BRIGHTNESS` 0 igual, 255 blanco, -255 negro | `graphic.html` 明るさ |
 | 11 | Timer | `ok` | Temporizador | Timers + eventos | |
-| 12 | Movie | `ok` / `partial` | Vídeo | GaleX anim si magic/stem `.gal` (piso); si no ffmpeg CLI; decode **nativo** (I1, I17) | Manual size; **interpretación** latencia/port |
+| 12 | Movie | `ok` / `partial` | Vídeo | GaleX anim si magic/stem `.gal` (piso); si no ffmpeg CLI; decode **nativo** (I1, I17). Sin `pts_time` de showinfo, pacing a 30 fps | Manual size; **interpretación** latencia/port |
 | 13 | Flip | `partial` | 表/裏 + wipe | `FL_OUT`/`FL_STAY` según `graphic.html`. Padre `BACKSURFACE` nace en 裏. Targets vacío: `FL_STAY` intercambia superficies; `FL_OUT` superpone 裏. `Delete` borra 裏. Mensajes y sus padres no cambian de superficie si targets vacío (**I12**). FL_OUT sin Delete → `back`; **experimento** (H3) MESOFF/FACE→再生中: `SetProp VISIBLE=1` desarchiva. NONE/FADE; WHITE/BLACK/FLASH overlay (I7); recortes de I6, incluida la máscara; mosaico y wipes de píxel en fade (I6) | `graphic.html` / novel MESOFF. Pista de superficies: port Android livenyan y retrom; cerrado con el manual |
 | 14 | Calc | `ok` | Evaluar expresión | | |
 | 15–16 | VarNew / VarDel | `ok` | Vars + Scope | Scope 0\|3 → globals; 1\|2 locals | Reset conserva scope 3 |

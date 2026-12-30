@@ -263,6 +263,8 @@ fn decode_frames(
 
     let mut error = None;
     let mut previous_frame: Option<Arc<[u8]>> = None;
+    let mut frame_index: u64 = 0;
+    let mut warned_missing_pts = false;
     loop {
         if stop.load(Ordering::Acquire) {
             let _ = child.kill();
@@ -271,19 +273,21 @@ fn decode_frames(
         let mut frame = vec![0; frame_bytes];
         match stdout.read_exact(&mut frame) {
             Ok(()) => {
-                let pts_seconds = match pts_receiver.recv_timeout(Duration::from_secs(5)) {
+                // showinfo no siempre reporta pts_time. Antes se mataba el decode
+                // a los 5s y el clip quedaba en negro.
+                let pts_seconds = match pts_receiver.recv_timeout(Duration::from_millis(100)) {
                     Ok(pts) => pts,
-                    Err(RecvTimeoutError::Timeout) => {
-                        error = Some("timed out waiting for decoded video timestamp".into());
-                        let _ = child.kill();
-                        break;
-                    }
-                    Err(RecvTimeoutError::Disconnected) => {
-                        error = Some("ffmpeg did not report a timestamp for a video frame".into());
-                        let _ = child.kill();
-                        break;
+                    Err(RecvTimeoutError::Timeout) | Err(RecvTimeoutError::Disconnected) => {
+                        if !warned_missing_pts {
+                            warned_missing_pts = true;
+                            log::warn!(
+                                "ffmpeg showinfo pts missing; pacing video frames at 30 fps"
+                            );
+                        }
+                        frame_index as f64 / 30.0
                     }
                 };
+                frame_index = frame_index.saturating_add(1);
                 let frame: Arc<[u8]> = Arc::from(frame);
                 let duplicate = previous_frame.as_deref() == Some(frame.as_ref());
                 previous_frame = Some(Arc::clone(&frame));
