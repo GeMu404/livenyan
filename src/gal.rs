@@ -97,7 +97,7 @@ struct Frame {
 }
 
 fn inflate(d: &[u8]) -> R<Vec<u8>> {
-    let mut out = Vec::with_capacity(d.len() * 4);
+    let mut out = Vec::new();
     match flate2::read::ZlibDecoder::new(d).read_to_end(&mut out) {
         Ok(_) => Ok(out),
         // Algunos GAL traen el flujo zlib sin cerrar (sin el bloque final/Adler32): se usa
@@ -226,6 +226,21 @@ fn unpack_blocks(
     Ok(data)
 }
 
+fn unpack_blocks_owned(
+    packed: Vec<u8>,
+    w: u32,
+    h: u32,
+    bpp: u32,
+    stride: usize,
+    info: &Info,
+    prev: Prev,
+) -> R<Vec<u8>> {
+    if info.block_w <= 0 || info.block_h <= 0 {
+        return Ok(packed);
+    }
+    unpack_blocks(&packed, w, h, bpp, stride, info, prev)
+}
+
 type LayerData = (Layer, Vec<u8>, Option<Vec<u8>>);
 
 fn layer_payload(
@@ -249,7 +264,7 @@ fn layer_payload(
     }
     if info.compression == Some(0) {
         let packed = zlib_block(r, n)?;
-        return unpack_blocks(&packed, w, h, bpp, stride(w, bpp), info, prev);
+        return unpack_blocks_owned(packed, w, h, bpp, stride(w, bpp), info, prev);
     }
     let raw = r.take(n)?;
     let st = stride(w, bpp);
@@ -294,8 +309,8 @@ fn alpha_payload(
         r.take(n)?.to_vec()
     };
     let st = (w as usize + 3) & !3;
-    Ok(Some(unpack_blocks(
-        &packed,
+    Ok(Some(unpack_blocks_owned(
+        packed,
         w,
         h,
         8,
@@ -340,10 +355,10 @@ fn zlib_block(r: &mut Rd, n: usize) -> R<Vec<u8>> {
 /// Descomprime un flujo zlib hasta su final real; devuelve (datos, bytes consumidos).
 fn inflate_stream(d: &[u8]) -> R<(Vec<u8>, usize)> {
     let mut z = flate2::Decompress::new(true);
-    let mut out = Vec::with_capacity(d.len() * 4 + 1024);
+    let mut out = Vec::new();
     loop {
         if out.capacity() - out.len() < 4096 {
-            out.reserve(out.capacity().max(65536));
+            out.reserve(out.capacity().max(4096));
         }
         let before_in = z.total_in();
         let before_out = z.total_out();
@@ -1131,9 +1146,15 @@ fn apply_key(px: &mut [u8], key: Option<u32>) {
 
 fn to_rgba(f: &Frame, data: &[u8], alpha: Option<&[u8]>) -> Vec<u8> {
     let (w, h) = (f.w as usize, f.h as usize);
+    let mut out = vec![0u8; w * h * 4];
+    to_rgba_into(f, data, alpha, &mut out);
+    out
+}
+
+fn to_rgba_into(f: &Frame, data: &[u8], alpha: Option<&[u8]>, out: &mut [u8]) {
+    let (w, h) = (f.w as usize, f.h as usize);
     let st = stride(f.w, f.bpp);
     let ast = (w + 3) & !3;
-    let mut out = vec![0u8; w * h * 4];
     let pal = |i: usize| f.palette.get(i).copied().unwrap_or([0, 0, 0]);
     for y in 0..h {
         let row = &data[(y * st).min(data.len())..];
@@ -1174,7 +1195,58 @@ fn to_rgba(f: &Frame, data: &[u8], alpha: Option<&[u8]>) -> Vec<u8> {
             out[o..o + 4].copy_from_slice(&[r, g, b, a]);
         }
     }
-    out
+}
+
+#[inline]
+fn layer_pixel(
+    f: &Frame,
+    row: &[u8],
+    alpha_row: Option<&[u8]>,
+    x: usize,
+    key: Option<u32>,
+) -> (u8, u8, u8, u8) {
+    let (r, g, b, mut a, index) = match f.bpp {
+        32 => row
+            .get(x * 4..x * 4 + 4)
+            .map(|p| (p[2], p[1], p[0], p[3], None))
+            .unwrap_or_default(),
+        24 => row
+            .get(x * 3..x * 3 + 3)
+            .map(|p| (p[2], p[1], p[0], 255, None))
+            .unwrap_or_default(),
+        16 => row
+            .get(x * 2..x * 2 + 2)
+            .map(|p| {
+                let v = u16::from_le_bytes([p[0], p[1]]);
+                let c = |s: u16| (((v >> s) & 31) as u32 * 255 / 31) as u8;
+                (c(10), c(5), c(0), 255, None)
+            })
+            .unwrap_or_default(),
+        8 => {
+            let index = row.get(x).copied().unwrap_or(0);
+            let c = f.palette.get(index as usize).copied().unwrap_or([0, 0, 0]);
+            (c[0], c[1], c[2], 255, Some(index))
+        }
+        _ => {
+            let byte = row.get(x / 2).copied().unwrap_or(0);
+            let index = if x % 2 == 0 { byte >> 4 } else { byte & 15 };
+            let c = f.palette.get(index as usize).copied().unwrap_or([0, 0, 0]);
+            (c[0], c[1], c[2], 255, Some(index))
+        }
+    };
+    if let Some(key) = key {
+        let matches_key = match index {
+            Some(index) => index == key as u8,
+            None => r == key as u8 && g == (key >> 8) as u8 && b == (key >> 16) as u8,
+        };
+        if matches_key {
+            a = 0;
+        }
+    }
+    if let Some(alpha_row) = alpha_row {
+        a = alpha_row.get(x).copied().unwrap_or(255);
+    }
+    (r, g, b, a)
 }
 
 /// Compone las capas visibles de un frame en RGBA.
@@ -1214,29 +1286,34 @@ fn compose(info: &Info, frame: &Frame, previous: Option<&[u8]>) -> R<(u32, u32, 
         return Ok((frame.w, frame.h, px));
     }
     let mut canvas = vec![0u8; (cw * ch * 4) as usize];
+    let st = stride(frame.w, frame.bpp);
+    let ast = (frame.w as usize + 3) & !3;
     for (l, data, a) in visible {
-        let mut px = to_rgba(frame, data, a.as_deref());
-        apply_key_frame(frame, data, &mut px, color_key(frame, l, a.is_some()));
+        let key = color_key(frame, l, a.is_some());
         let la = l.alpha.clamp(0, 255) as u32;
         for y in 0..frame.h as i32 {
             let cy = y + l.top;
             if cy < 0 || cy >= ch as i32 {
                 continue;
             }
+            let source_row = &data[(y as usize * st).min(data.len())..];
+            let alpha_row = a.as_deref().map(|alpha| {
+                let start = (y as usize * ast).min(alpha.len());
+                &alpha[start..]
+            });
             for x in 0..frame.w as i32 {
                 let cx = x + l.left;
                 if cx < 0 || cx >= cw as i32 {
                     continue;
                 }
-                let s = ((y as u32 * frame.w + x as u32) * 4) as usize;
                 let dpos = ((cy as u32 * cw + cx as u32) * 4) as usize;
-                let sa = px[s + 3] as u32 * la / 255;
+                let (r, g, b, alpha) = layer_pixel(frame, source_row, alpha_row, x as usize, key);
+                let sa = alpha as u32 * la / 255;
                 let da = canvas[dpos + 3] as u32;
                 let oa = sa + da * (255 - sa) / 255;
-                for c in 0..3 {
-                    let sc = px[s + c] as u32;
+                for (c, sc) in [r, g, b].into_iter().enumerate() {
                     let dc = canvas[dpos + c] as u32;
-                    canvas[dpos + c] = (sc * sa + dc * da * (255 - sa) / 255)
+                    canvas[dpos + c] = (sc as u32 * sa + dc * da * (255 - sa) / 255)
                         .checked_div(oa)
                         .unwrap_or(0) as u8;
                 }
@@ -1270,7 +1347,6 @@ pub fn decode(d: &[u8]) -> R<Image> {
             all(1)?
         }
     };
-    let (w, h, rgba) = compose(&info, &frames[0], None)?;
     // Gale binario: los bytes 4..8 de la cabecera de frame (tras la máscara) son la duración
     // del frame en ms (**experimento**, H23).
     let delay_of = |f: &Frame| {
@@ -1281,17 +1357,21 @@ pub fn decode(d: &[u8]) -> R<Image> {
                 .filter(|d| (1..=600_000).contains(d))
         })
     };
+    let mut frames = frames.into_iter();
+    let first = frames.next().ok_or_else(|| GalError("no frames".into()))?;
+    let first_delay = delay_of(&first).unwrap_or(DEFAULT_FRAME_MS);
+    let (w, h, rgba) = compose(&info, &first, None)?;
+    drop(first);
     let mut extra = vec![];
     let mut delays = vec![];
-    if frames.len() > 1 {
-        delays.push(delay_of(&frames[0]).unwrap_or(DEFAULT_FRAME_MS));
-        let mut previous = rgba.clone();
-        for f in &frames[1..] {
-            match compose(&info, f, Some(&previous)) {
+    if let Some(first_extra) = frames.next() {
+        delays.push(first_delay);
+        for f in std::iter::once(first_extra).chain(frames) {
+            let previous = extra.last().map(Vec::as_slice).unwrap_or(&rgba);
+            match compose(&info, &f, Some(previous)) {
                 Ok((fw, fh, px)) if fw == w && fh == h => {
-                    previous = px.clone();
                     extra.push(px);
-                    delays.push(delay_of(f).unwrap_or(DEFAULT_FRAME_MS));
+                    delays.push(delay_of(&f).unwrap_or(DEFAULT_FRAME_MS));
                 }
                 _ => break,
             }
@@ -1436,6 +1516,29 @@ pub fn peek_size(d: &[u8]) -> Option<(u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unpack_without_blocks_reuses_owned_payload() {
+        let packed = Vec::with_capacity(64);
+        let ptr = packed.as_ptr();
+        let unpacked = unpack_blocks_owned(
+            packed,
+            1,
+            1,
+            8,
+            4,
+            &Info::default(),
+            Prev {
+                frames: &[],
+                alpha: false,
+                cur: &[],
+            },
+        )
+        .unwrap();
+
+        assert_eq!(unpacked.as_ptr(), ptr);
+    }
+
     #[test]
     fn empty_animation_frame_keeps_previous_pixels() {
         let info = Info {
@@ -1464,6 +1567,74 @@ mod tests {
 
         assert_eq!(compose(&info, &empty, Some(&previous)).unwrap().2, previous);
         assert_eq!(compose(&info, &empty, None).unwrap().2, [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn multi_layer_composition_blends_pixels_without_layer_scratch() {
+        let layer = |left, alpha_on| Layer {
+            left,
+            top: 0,
+            visible: true,
+            alpha: 255,
+            alpha_on,
+            trans: -1,
+        };
+        let frame = Frame {
+            w: 2,
+            h: 1,
+            bpp: 24,
+            palette: vec![],
+            layers: vec![
+                (layer(0, false), vec![0, 0, 255, 0, 255, 0, 0, 0], None),
+                (
+                    layer(1, true),
+                    vec![255, 0, 0, 255, 255, 255, 0, 0],
+                    Some(vec![128, 0, 0, 0]),
+                ),
+            ],
+            delay: None,
+            raw_hdr: vec![],
+        };
+        let info = Info {
+            w: 2,
+            h: 1,
+            ..Info::default()
+        };
+
+        let (_, _, rgba) = compose(&info, &frame, None).unwrap();
+        assert_eq!(rgba, [255, 0, 0, 255, 0, 127, 128, 255]);
+    }
+
+    #[test]
+    fn multi_layer_composition_applies_palette_color_key() {
+        let layer = Layer {
+            left: 0,
+            top: 0,
+            visible: true,
+            alpha: 255,
+            alpha_on: false,
+            trans: 1,
+        };
+        let frame = Frame {
+            w: 1,
+            h: 1,
+            bpp: 8,
+            palette: vec![[255, 0, 0], [0, 255, 0]],
+            layers: vec![
+                (layer.clone(), vec![0, 0, 0, 0], None),
+                (layer, vec![1, 0, 0, 0], None),
+            ],
+            delay: None,
+            raw_hdr: vec![],
+        };
+        let info = Info {
+            w: 1,
+            h: 1,
+            ..Info::default()
+        };
+
+        let (_, _, rgba) = compose(&info, &frame, None).unwrap();
+        assert_eq!(rgba, [255, 0, 0, 255]);
     }
 
     #[test]
