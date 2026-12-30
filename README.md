@@ -128,6 +128,25 @@ Muestra frames presentados (media de medio segundo) y el refresco detectado.
 
 Arranque: `LIVENYAN_LOG=info livenyan juego.exe`.
 
+### Perfil de memoria (Linux)
+
+Para registrar una sesión real junto con sus procesos hijos (incluido FFmpeg), lanza el
+juego mediante `python3 tools/profile-memory.py -- target/release/livenyan /ruta/juego.exe`.
+El perfilador inicia el proceso y el muestreo juntos, no toma capturas y guarda en `/tmp`
+una carpeta `livenyan-memory-*` con:
+
+- `run.log`: log del motor en nivel `info` (incluye cachés, texturas estimadas y, cada
+  cinco segundos, PCM retenido y bytes encolados en los canales de audio).
+- `processes.tsv`: cada segundo, RSS, PSS, memoria privada/compartida, anónima, swap,
+  CPU y cantidad de hilos por proceso de la sesión.
+- `mappings.tsv`: cada 10 segundos, desglose de RSS/PSS por heap, mappings anónimos,
+  stacks y archivos/mapeos compartidos.
+
+Los valores de `processes.tsv` separan el RSS real del proceso de la suma de procesos
+hijos; no sumes ambos como si fueran memoria privada única. `mappings.tsv` ayuda a ubicar
+la memoria, pero las asignaciones del heap no identifican por sí solas el tipo de objeto
+Rust que las reservó.
+
 ### Depuración
 
 | Opción | Qué hace |
