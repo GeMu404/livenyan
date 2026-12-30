@@ -935,6 +935,7 @@ fn pc_reset_all_clear_drops_call_stack() {
         sender: None,
         event_prop: None,
         auto_scrap_sender: false,
+        while_loops: Vec::new(),
     });
     assert_eq!(vm.frames.len(), 2);
     let mut detail = String::new();
@@ -1162,6 +1163,7 @@ fn nested_calls_resolve_nearest_caller_local_variable() {
         sender: None,
         event_prop: None,
         auto_scrap_sender: false,
+        while_loops: Vec::new(),
     });
 
     assert_eq!(vm.lookup("SE音量"), Some(&Value::Int(80)));
@@ -2324,6 +2326,7 @@ fn only_idle_handlers_return_without_yielding_the_frame() {
             sender: None,
             event_prop: Some(prop),
             auto_scrap_sender: false,
+            while_loops: Vec::new(),
         });
         vm.do_return(Value::Empty);
         assert_eq!(vm.yielded, expect_yield, "{}", crate::lsb::prop_name(prop));
@@ -2491,6 +2494,56 @@ fn while_loop_finishes_a_data_batch_in_one_frame() {
     vm.update(0.0, 64);
     assert_eq!(vm.var("i"), Some(&Value::Int(3)));
     assert_eq!(vm.var("done"), Some(&Value::Int(1)));
+}
+
+#[test]
+fn idle_while_yields_instead_of_burning_the_frame_budget() {
+    let mut vm = fixture_vm();
+    install_script(
+        &mut vm,
+        vec![
+            cmd(
+                CmdType::While,
+                vec![
+                    ("Calc", crate::lsb::Field::Expr(int_expr(1))),
+                    ("End", crate::lsb::Field::U32(3)),
+                ],
+            ),
+            cmd(
+                CmdType::If,
+                vec![("Calc", crate::lsb::Field::Expr(int_expr(0)))],
+            ),
+            cmd(
+                CmdType::WhileLoop,
+                vec![
+                    (
+                        "Calc",
+                        crate::lsb::Field::Expr(LiveParser { entries: vec![] }),
+                    ),
+                    ("Start", crate::lsb::Field::U32(0)),
+                ],
+            ),
+            cmd(
+                CmdType::Calc,
+                vec![(
+                    "Calc",
+                    crate::lsb::Field::Expr(LiveParser {
+                        entries: vec![crate::lsb::OpeData {
+                            op: crate::lsb::op::TO,
+                            name: "done".into(),
+                            func: None,
+                            operands: vec![Param::Int(1)],
+                        }],
+                    }),
+                )],
+            ),
+        ],
+    );
+    let before = vm.steps;
+    vm.update(0.0, 20_000);
+    assert_eq!(vm.var("done"), None);
+    assert_eq!(vm.frames[0].pc, 0);
+    assert!(vm.steps - before < 16);
 }
 
 #[test]

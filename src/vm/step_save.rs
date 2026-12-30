@@ -188,6 +188,7 @@ impl Vm {
                 sender: None,
                 event_prop: None,
                 auto_scrap_sender: false,
+                while_loops: Vec::new(),
             });
         }
         if !frames.is_empty() {

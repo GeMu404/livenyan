@@ -1,4 +1,4 @@
-use super::{State, Vm, variable_scope_is_persistent};
+use super::{State, Vm, WhileLoopFrame, variable_scope_is_persistent};
 use crate::lsb::expr::{Value, eval};
 use crate::lsb::{CmdType, Command, Lsb, Param};
 
@@ -424,6 +424,60 @@ impl Vm {
         true
     }
 
+    pub(crate) fn while_control_cmd(kind: CmdType) -> bool {
+        matches!(
+            kind,
+            CmdType::While
+                | CmdType::WhileInit
+                | CmdType::WhileLoop
+                | CmdType::If
+                | CmdType::Elseif
+                | CmdType::Else
+                | CmdType::Label
+                | CmdType::Comment
+                | CmdType::Break
+                | CmdType::Continue
+                | CmdType::Jump
+                | CmdType::IFDEF
+                | CmdType::IFNDEF
+                | CmdType::ENDIF
+        )
+    }
+
+    pub(crate) fn reconcile_while_loops(&mut self) {
+        let Some(f) = self.frames.last_mut() else {
+            return;
+        };
+        let pc = f.pc;
+        while f
+            .while_loops
+            .last()
+            .is_some_and(|w| pc < w.start || pc >= w.end)
+        {
+            f.while_loops.pop();
+        }
+    }
+
+    pub(crate) fn note_while_progress(&mut self) {
+        if let Some(f) = self.frames.last_mut() {
+            for w in &mut f.while_loops {
+                w.work = true;
+            }
+        }
+    }
+
+    fn leave_while_loop(&mut self, start: usize) -> bool {
+        let Some(f) = self.frames.last_mut() else {
+            return true;
+        };
+        let Some(i) = f.while_loops.iter().rposition(|w| w.start == start) else {
+            return true;
+        };
+        let work = f.while_loops[i..].iter().any(|w| w.work);
+        f.while_loops.truncate(i);
+        work
+    }
+
     pub(crate) fn step_while(
         &mut self,
         script: &Lsb,
@@ -434,7 +488,16 @@ impl Vm {
     ) -> usize {
         let ok = self.eval_bool(c.expr("Calc"), true);
         self.cond_trace(script, pc, c, ok);
-        if !ok {
+        if ok {
+            let end = Self::loop_exit(script, c.u32("End").unwrap_or(0), Some(pc));
+            if let Some(f) = self.frames.last_mut() {
+                f.while_loops.push(WhileLoopFrame {
+                    start: pc,
+                    end,
+                    work: false,
+                });
+            }
+        } else {
             next = Self::loop_exit(script, c.u32("End").unwrap_or(0), Some(pc));
         }
         *detail = format!("-> {ok}");
@@ -446,13 +509,22 @@ impl Vm {
     }
 
     pub(crate) fn step_while_loop(&mut self, script: &Lsb, c: &Command) -> usize {
-        self.eval(c.expr("Calc"));
-        let next = Self::loop_target(script, c.u32("Start").unwrap_or(0), CmdType::While);
-        // WhileInit/WhileLoop siguen en el mismo frame. El presupuesto de
-        // `update` corta un bucle infinito. Ceder cada vuelta alargaba la
-        // inicialización de datos a miles de frames. Pista: port Android y
-        // livemaker_player COMP-SAVEFLOW-01.
-        next
+        let calc = c.expr("Calc");
+        let has_calc = calc.is_some_and(|e| !e.entries.is_empty());
+        self.eval(calc);
+        if has_calc {
+            self.note_while_progress();
+        }
+        let start = Self::loop_target(script, c.u32("Start").unwrap_or(0), CmdType::While);
+        // WhileInit y un WhileLoop con trabajo siguen en el mismo frame
+        // (`sequence.html`「ループ」). Ceder cada vuelta alargaba el lote i < n.
+        // Una vuelta que solo sondea control cede: el menú de espera no trae
+        // Wait. **interpretación livenyan**: el manual no habla de frames.
+        // Pista: port Android y livemaker_player COMP-SAVEFLOW-01.
+        if !self.leave_while_loop(start) {
+            self.yielded = true;
+        }
+        start
     }
 
     pub(crate) fn step_break(&mut self, script: &Lsb, c: &Command, next: usize) -> usize {

@@ -180,6 +180,12 @@ struct TimerState {
 }
 
 #[derive(Debug, Clone)]
+struct WhileLoopFrame {
+    start: usize,
+    end: usize,
+    work: bool,
+}
+
 struct Frame {
     script: Arc<Lsb>,
     pc: usize,
@@ -193,6 +199,8 @@ struct Frame {
     sender: Option<String>,
     event_prop: Option<u8>,
     auto_scrap_sender: bool,
+    /// While activos en este frame: una vuelta sin trabajo cede.
+    while_loops: Vec<WhileLoopFrame>,
 }
 
 /// Botón de un PrevMenu, en coordenadas relativas al objeto.
@@ -910,6 +918,7 @@ impl Vm {
             sender: None,
             event_prop: None,
             auto_scrap_sender: false,
+            while_loops: Vec::new(),
         });
         Ok(vm)
     }
@@ -2090,8 +2099,12 @@ impl Vm {
                 sender: None,
                 event_prop: None,
                 auto_scrap_sender: false,
+                while_loops: Vec::new(),
             });
         } else if let Some(f) = self.frames.last_mut() {
+            if !Arc::ptr_eq(&f.script, &script) {
+                f.while_loops.clear();
+            }
             f.script = script;
             f.pc = pc;
         }
@@ -2196,6 +2209,10 @@ impl Vm {
         let kind = CmdType::from(c.kind);
         let mut detail = String::new();
         let show = self.opts.show_text;
+        self.reconcile_while_loops();
+        if !Self::while_control_cmd(kind) {
+            self.note_while_progress();
+        }
         match kind {
             CmdType::Calc => {
                 detail = self.step_calc(c, show);
