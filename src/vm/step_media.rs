@@ -92,6 +92,11 @@ impl Vm {
         // el present/SDL escala). Ver COMPATIBILITY.md.
         props.remove(&Prop::WIDTH);
         props.remove(&Prop::HEIGHT);
+        // media.html: 255 = opaco. Si el arg falta, ALPHA queda 0 y el clip
+        // no se pinta aunque siga recibiendo el clic (**experimento**).
+        if props.get(&Prop::ALPHA).map(Value::as_int).unwrap_or(0) <= 0 {
+            props.insert(Prop::ALPHA, Value::Int(255));
+        }
         props.insert(Prop::PLAYING, Value::Bool(false));
 
         self.clear_clock(&name);
