@@ -186,6 +186,7 @@ struct WhileLoopFrame {
     work: bool,
 }
 
+#[derive(Debug, Clone)]
 struct Frame {
     script: Arc<Lsb>,
     pc: usize,
