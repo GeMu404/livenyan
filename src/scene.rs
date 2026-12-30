@@ -342,12 +342,17 @@ impl Obj {
 
     /// `docs/livenovel/graphic.html` (マウス透過) nombra IM_NONE / IM_ALL /
     /// IM_CLICK / IM_LCLICK / IM_RCLICK y no da los enteros. El novel system
-    /// escribe 0 (recibe), 1 (ignora todo) y 4 (ignora el clic izquierdo).
+    /// escribe 0 (recibe), 1 (ignora todo) y 4. En la caja de mensaje, 4 deja
+    /// pasar el clic izquierdo y conserva el derecho. En un botón, 4 no se
+    /// traga el clic izquierdo: el OK de un diálogo de entrada lo declara así.
     /// 2 = ambos clics y 8 = clic derecho: no confirmado.
     pub fn ignores_mouse(&self, hit: MouseHit) -> bool {
         let flags = self.int(Prop::IGNOREMOUSE, 0);
         if flags & 1 != 0 {
             return true;
+        }
+        if flags == 4 && self.kind == Kind::Button && hit == MouseHit::Left {
+            return false;
         }
         match hit {
             MouseHit::Hover => false,
@@ -1549,6 +1554,22 @@ mod tests {
                 .hit_handler(20.0, 20.0, &[Prop::ONRBTNDOWN], MouseHit::Right)
                 .map(|o| o.name.as_str()),
             Some("box")
+        );
+
+        let mut ok = HashMap::new();
+        ok.insert(Prop::LEFT, Value::Int(0));
+        ok.insert(Prop::TOP, Value::Int(0));
+        ok.insert(Prop::WIDTH, Value::Int(40));
+        ok.insert(Prop::HEIGHT, Value::Int(20));
+        ok.insert(Prop::PRIORITY, Value::Int(2000));
+        ok.insert(Prop::IGNOREMOUSE, Value::Int(4));
+        ok.insert(Prop::ONNOTIFY, Value::Str("ok".into()));
+        scene.create("ok", Kind::Button, ok);
+        assert_eq!(
+            scene
+                .hit_handler(10.0, 10.0, &[Prop::ONNOTIFY], MouseHit::Left)
+                .map(|o| o.name.as_str()),
+            Some("ok")
         );
     }
 
