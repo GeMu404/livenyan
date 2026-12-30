@@ -4,7 +4,7 @@ use crate::assets::IMAGE_EXTS;
 use crate::lsb::expr::Value;
 use crate::lsb::names::Prop;
 use crate::scene::Kind;
-use crate::slider::{SliderPart, slider_size};
+use crate::slider::{SliderPart, slider_hit_size, slider_size};
 
 pub(super) fn source_pixel_size(assets: &Assets, source: &str) -> Option<(u32, u32)> {
     if source.is_empty() {
@@ -173,13 +173,17 @@ impl Vm {
         let (left, top) = self.scene.abs_pos(object);
         let horizontal = object.int(Prop::ORIENTATION, 0) == 0;
         let (bar, thumb, buttons) = self.slider_parts(object, horizontal);
-        let size = slider_size(
-            object.int(Prop::WIDTH, 0),
-            object.int(Prop::HEIGHT, 0),
+        let size = slider_hit_size(
+            slider_size(
+                object.int(Prop::WIDTH, 0),
+                object.int(Prop::HEIGHT, 0),
+                horizontal,
+                bar,
+                thumb,
+                buttons,
+            ),
             horizontal,
-            bar,
-            thumb,
-            buttons,
+            [bar, thumb, buttons].into_iter().flatten(),
         );
         (left, top, size.width as f64, size.height as f64)
     }

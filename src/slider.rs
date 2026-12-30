@@ -106,6 +106,37 @@ pub fn slider_size(
     }
 }
 
+/// Caja de clic. El dibujo ancla el tiro en el borde y lo deja salir si la
+/// barra es más baja (`saturating_sub`); el hit tiene que cubrir ese sobrante.
+pub fn slider_hit_size(
+    size: SliderSize,
+    horizontal: bool,
+    parts: impl IntoIterator<Item = SliderPart>,
+) -> SliderSize {
+    let cross = parts
+        .into_iter()
+        .map(|part| {
+            if horizontal {
+                part.cell_size.1
+            } else {
+                part.cell_size.0
+            }
+        })
+        .max()
+        .unwrap_or(0);
+    if horizontal {
+        SliderSize {
+            width: size.width,
+            height: size.height.max(cross),
+        }
+    } else {
+        SliderSize {
+            width: size.width.max(cross),
+            height: size.height,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,6 +173,22 @@ mod tests {
             SliderSize {
                 width: 120,
                 height: 200
+            }
+        );
+    }
+
+    #[test]
+    fn hit_box_covers_a_thumb_taller_than_the_bar() {
+        let bar = SliderPart::new(Some((300, 6)), 2, true).unwrap();
+        let thumb = SliderPart::new(Some((39, 16)), 3, true).unwrap();
+        let buttons = SliderPart::new(Some((96, 16)), 6, true).unwrap();
+        let laid_out = slider_size(300, 6, true, Some(bar), Some(thumb), Some(buttons));
+        assert_eq!(laid_out.height, 6);
+        assert_eq!(
+            slider_hit_size(laid_out, true, [bar, thumb, buttons]),
+            SliderSize {
+                width: 300,
+                height: 16
             }
         );
     }
