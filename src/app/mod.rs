@@ -8,12 +8,15 @@ use crate::game::Game;
 use crate::input::{Action, Keymap};
 use crate::interpolation::InterpolationMode;
 use crate::lft::PixelFontCatalog;
-use crate::lsb::{Prop, expr::Value};
+use crate::lsb::{CmdType, Prop, expr::Value};
 use crate::scale_filter::ScaleFilter;
 use crate::scene::{
     Kind, Obj, Scene, TextItem, menu_line_height, menu_visible_range, native_menu_size,
 };
-use crate::slider::{SliderPart, slider_size};
+use crate::slider::{
+    SliderPart, caption_align_shift, gauge_cell_len, gauge_fill_span, gauge_fraction, glyph_cell,
+    slider_size,
+};
 use crate::text::{TextRenderer, tcolor};
 use crate::vm::{Event as VmEvent, Vm};
 use sdl3::event::{Event, WindowEvent};

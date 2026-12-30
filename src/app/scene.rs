@@ -730,6 +730,134 @@ fn draw_edit_text(
     "edit"
 }
 
+fn draw_gauge(
+    canvas: &mut Canvas<Window>,
+    tc: &TextureCreator<WindowContext>,
+    assets: &Assets,
+    vm: &Vm,
+    gfx: &mut Gfx,
+    o: &Obj,
+    alpha: u8,
+    additive: bool,
+    (x, y): (f64, f64),
+    filter: ScaleMode,
+) -> &'static str {
+    let src = o.str(Prop::SOURCE);
+    let Some(key) = image_for(tc, assets, vm, gfx, &src, filter) else {
+        return "gauge source missing";
+    };
+    let Some((_, iw, ih)) = gfx.images.get(&key) else {
+        return "gauge source missing";
+    };
+    let (iw, ih) = (*iw, *ih);
+    let horizontal = o.int(Prop::ORIENTATION, 0) == 0;
+    let along = if horizontal { iw } else { ih };
+    let cell = gauge_cell_len(along, o.int(Prop::BARSIZE, 0));
+    if cell == 0 {
+        return "gauge has no visual source";
+    }
+    let fraction = gauge_fraction(
+        o.int(Prop::MIN, 0) as f64,
+        o.int(Prop::MAX, 100) as f64,
+        o.int(Prop::VALUE, 0) as f64,
+    );
+    let reverse = o.get(Prop::REVERSE).is_some_and(Value::truthy);
+    let (origin, fill) = gauge_fill_span(cell, fraction, reverse);
+    if fill == 0 {
+        return "gauge";
+    }
+    let Some((texture, _, _)) = gfx.images.get_mut(&key) else {
+        return "gauge source missing";
+    };
+    apply_texture_alpha(texture, alpha, additive);
+    let (sx, sy, sw, sh, dx, dy, dw, dh) = if horizontal {
+        (
+            origin as i32,
+            0,
+            fill,
+            ih,
+            x as f32 + origin as f32,
+            y as f32,
+            fill as f32,
+            ih as f32,
+        )
+    } else {
+        (
+            0,
+            origin as i32,
+            iw,
+            fill,
+            x as f32,
+            y as f32 + origin as f32,
+            iw as f32,
+            fill as f32,
+        )
+    };
+    let source = sdl3::rect::Rect::new(sx, sy, sw, sh);
+    let _ = canvas.copy(texture, source, FRect::new(dx, dy, dw, dh));
+    "gauge"
+}
+
+fn draw_cg_caption(
+    canvas: &mut Canvas<Window>,
+    tc: &TextureCreator<WindowContext>,
+    assets: &Assets,
+    vm: &Vm,
+    gfx: &mut Gfx,
+    o: &Obj,
+    alpha: u8,
+    additive: bool,
+    (x, y): (f64, f64),
+    filter: ScaleMode,
+) -> &'static str {
+    let src = o.str(Prop::SOURCE);
+    let map = o.str(Prop::MAPTEXT);
+    let glyph_w = o.int(Prop::GLYPHWIDTH, 0).max(0) as u32;
+    let glyph_h = o.int(Prop::GLYPHHEIGHT, 0).max(0) as u32;
+    if src.is_empty() || map.is_empty() || glyph_w == 0 || glyph_h == 0 {
+        return "cgcaption missing glyph sheet";
+    }
+    let Some(key) = image_for(tc, assets, vm, gfx, &src, filter) else {
+        return "cgcaption source missing";
+    };
+    let Some((_, sheet_w, sheet_h)) = gfx.images.get(&key) else {
+        return "cgcaption source missing";
+    };
+    let (sheet_w, sheet_h) = (*sheet_w, *sheet_h);
+    let glyphs: Vec<usize> = o
+        .str(Prop::TEXT)
+        .chars()
+        .filter_map(|ch| map.chars().position(|mapped| mapped == ch))
+        .collect();
+    let text_w = glyph_w.saturating_mul(glyphs.len() as u32);
+    let box_w = {
+        let width = o.int(Prop::WIDTH, 0).max(0) as u32;
+        if width > 0 { width } else { text_w.max(1) }
+    };
+    let shift = caption_align_shift(o.int(Prop::HALIGN, 0).clamp(0, 2) as u8, box_w, text_w);
+    let Some((texture, _, _)) = gfx.images.get_mut(&key) else {
+        return "cgcaption source missing";
+    };
+    apply_texture_alpha(texture, alpha, additive);
+    for (i, index) in glyphs.iter().enumerate() {
+        let Some((gx, gy)) = glyph_cell(*index, sheet_w, glyph_w, glyph_h) else {
+            continue;
+        };
+        if gx < 0 || gy < 0 || gx as u32 + glyph_w > sheet_w || gy as u32 + glyph_h > sheet_h {
+            continue;
+        }
+        let source = sdl3::rect::Rect::new(gx, gy, glyph_w, glyph_h);
+        let dest = FRect::new(
+            x as f32 + shift as f32 + (i as u32 * glyph_w) as f32,
+            y as f32,
+            glyph_w as f32,
+            glyph_h as f32,
+        );
+        let _ = canvas.copy(texture, source, dest);
+    }
+    "cgcaption"
+}
+
 fn draw_caption_text(
     canvas: &mut Canvas<Window>,
     tc: &TextureCreator<WindowContext>,
@@ -1139,11 +1267,31 @@ pub(super) fn draw_scene(
                     && let Some(key) = image_for(tc, assets, vm, gfx, &src, filter)
                     && let Some((_, iw, ih)) = gfx.images.get(&key)
                 {
-                    if w <= 0 {
-                        w = *iw as i64;
-                    }
-                    if h <= 0 {
-                        h = *ih as i64;
+                    if o.cmd == CmdType::GaugeNew as u8 {
+                        let along = if o.int(Prop::ORIENTATION, 0) == 0 {
+                            *iw
+                        } else {
+                            *ih
+                        };
+                        let cell = gauge_cell_len(along, o.int(Prop::BARSIZE, 0)) as i64;
+                        if o.int(Prop::ORIENTATION, 0) == 0 {
+                            w = cell;
+                            if h <= 0 {
+                                h = *ih as i64;
+                            }
+                        } else {
+                            h = cell;
+                            if w <= 0 {
+                                w = *iw as i64;
+                            }
+                        }
+                    } else {
+                        if w <= 0 {
+                            w = *iw as i64;
+                        }
+                        if h <= 0 {
+                            h = *ih as i64;
+                        }
                     }
                 }
             }
@@ -1636,6 +1784,20 @@ pub(super) fn draw_scene(
                     }
                 }
             }
+            Kind::Slider if o.cmd == CmdType::GaugeNew as u8 => {
+                st!() = draw_gauge(
+                    canvas,
+                    tc,
+                    assets,
+                    vm,
+                    gfx,
+                    o,
+                    alpha,
+                    additive,
+                    (x, y),
+                    filter,
+                );
+            }
             Kind::Slider => {
                 let horizontal = o.int(Prop::ORIENTATION, 0) == 0;
                 let bar_src = o.str(Prop::SOURCE);
@@ -1934,6 +2096,20 @@ pub(super) fn draw_scene(
                     filter,
                     false,
                     text_scale,
+                );
+            }
+            Kind::Caption if o.cmd == CmdType::CGCaption as u8 => {
+                st!() = draw_cg_caption(
+                    canvas,
+                    tc,
+                    assets,
+                    vm,
+                    gfx,
+                    o,
+                    alpha,
+                    additive,
+                    (x, y),
+                    filter,
                 );
             }
             Kind::Caption => {

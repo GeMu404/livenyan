@@ -106,6 +106,66 @@ pub fn slider_size(
     }
 }
 
+/// Largo de una celda del gauge. `BARSIZE` del LSB; el manual de
+/// `interface.html` no lo nombra (**no confirmado**). Si falta, la imagen
+/// entera es la barra, salvo que mida el doble: `interface.html` pide
+/// barra y, detrás, la de disminución.
+pub fn gauge_cell_len(image_along: u32, bar_size: i64) -> u32 {
+    if bar_size > 0 {
+        (bar_size as u32).min(image_along.max(1))
+    } else if image_along >= 2 && image_along % 2 == 0 {
+        image_along / 2
+    } else {
+        image_along
+    }
+}
+
+/// Fracción visible de la barra. `interface.html`: el gauge muestra `PR_VALUE`
+/// entre `PR_MIN` y `PR_MAX`.
+pub fn gauge_fraction(min: f64, max: f64, value: f64) -> f64 {
+    if max == min {
+        0.0
+    } else {
+        ((value - min) / (max - min)).clamp(0.0, 1.0)
+    }
+}
+
+/// Recorte de la celda de relleno. `reverse` llena desde el extremo final.
+pub fn gauge_fill_span(cell: u32, fraction: f64, reverse: bool) -> (u32, u32) {
+    let fill = ((cell as f64) * fraction.clamp(0.0, 1.0)).round() as u32;
+    let fill = fill.min(cell);
+    if reverse {
+        (cell.saturating_sub(fill), fill)
+    } else {
+        (0, fill)
+    }
+}
+
+/// Origen de un glifo en la hoja. `text.html`: izquierda a derecha, arriba a abajo.
+pub fn glyph_cell(index: usize, sheet_w: u32, glyph_w: u32, glyph_h: u32) -> Option<(i32, i32)> {
+    if glyph_w == 0 || glyph_h == 0 || sheet_w < glyph_w {
+        return None;
+    }
+    let cols = (sheet_w / glyph_w) as usize;
+    if cols == 0 {
+        return None;
+    }
+    let col = index % cols;
+    let row = index / cols;
+    Some(((col as u32 * glyph_w) as i32, (row as u32 * glyph_h) as i32))
+}
+
+/// `HA_LEFT`/`HA_CENTER`/`HA_RIGHT` dentro del ancho del texto si no hay `WIDTH`.
+/// Sin ese tope, `HA_RIGHT` empujaba el número al borde de la pantalla.
+pub fn caption_align_shift(align: u8, box_w: u32, text_w: u32) -> i32 {
+    let free = box_w.saturating_sub(text_w) as i32;
+    match align {
+        1 => free / 2,
+        2 => free,
+        _ => 0,
+    }
+}
+
 /// Caja de clic. El dibujo ancla el tiro en el borde y lo deja salir si la
 /// barra es más baja (`saturating_sub`); el hit tiene que cubrir ese sobrante.
 pub fn slider_hit_size(
@@ -157,6 +217,19 @@ mod tests {
                 height: 16
             }
         );
+    }
+
+    #[test]
+    fn gauge_bar_uses_barsize_and_clips_to_the_value() {
+        assert_eq!(gauge_cell_len(300, 150), 150);
+        assert_eq!(
+            gauge_fill_span(150, gauge_fraction(0.0, 644.0, 218.0), false),
+            (0, 51)
+        );
+        assert_eq!(gauge_fill_span(150, 1.0, false), (0, 150));
+        assert_eq!(glyph_cell(2, 132, 12, 18), Some((24, 0)));
+        assert_eq!(caption_align_shift(2, 36, 36), 0);
+        assert_eq!(caption_align_shift(2, 400, 36), 364);
     }
 
     #[test]

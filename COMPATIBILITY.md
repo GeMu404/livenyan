@@ -110,7 +110,7 @@ Ids: `src/lsb/names.rs`. Parse: `src/lsb/mod.rs`.
 | 47 | ClrRead | `ok` | Olvidar TextIns leídos | | |
 | 48 | MapImgNew | `ok` | Imagen mapa | | |
 | 49 | WaveNew | `ok` / `interpretación` | Wave | Los hijos se desplazan en X. AMP, WAVELEN y DELAY (`graphic.html`). La senoide es **interpretación livenyan** | `graphic.html` |
-| 50–54 | Tile / Slider / Scrollbar / Gauge / CGCaption | `ok` / `partial` | UI | Scrollbar/menú: interface ref | |
+| 50–54 | Tile / Slider / Scrollbar / Gauge / CGCaption | `ok` / `partial` | UI | Scrollbar/menú: interface ref. Gauge: recorta la primera celda a `PR_VALUE` entre `PR_MIN` y `PR_MAX` (`interface.html`). El largo de celda sale de `BARSIZE` del LSB; el manual no lo nombra (**no confirmado**). La barra de disminución y `PR_DURATION` siguen pendientes. CGCaption: glifos de `PR_MAPTEXT` / `PR_GLYPHWIDTH` / `PR_GLYPHHEIGHT` (`text.html`). `PR_WIDTH` 0 usa el ancho del texto; si no, `HA_RIGHT` tomaría el resto de la pantalla (**no confirmado**) | `interface.html` ゲージ作成; `text.html` 画像キャプション作成 |
 | 55 | MediaPlay | `ok` / `partial` | Play media | | |
 | 56 | PrevMenuNew | `ok` | PrevMenu .lpm | | |
 | 57 | PropMotion | `ok` / `no confirmado` | Animar prop numérica | `MT_NORMAL` lineal. `MT_INC`/`MT_DEC` usan `t²` y `1-(1-t)²` (**interpretación livenyan**): `object.html` solo dice 加速/減速. Los enteros 0/1/2 son pista del compilador. El nombre vive en `Exists` hasta que termina (`object.html`). `Paused` del LSB (≥108) congela el avance; despausar con `SetProp PAUSED`: **no confirmado** | `object.html` |

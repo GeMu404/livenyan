@@ -180,8 +180,31 @@ impl Vm {
             props
                 .entry(Prop::ORIGHEIGHT)
                 .or_insert(Value::Int(h as i64));
-            props.entry(Prop::WIDTH).or_insert(Value::Int(w as i64));
-            props.entry(Prop::HEIGHT).or_insert(Value::Int(h as i64));
+            // La hoja de CGCaption es el alfabeto, no la caja del texto.
+            // `text.html` lista `PR_WIDTH`; el valor 0 como tamaño del texto
+            // es **no confirmado**.
+            if kind != CmdType::CGCaption {
+                props.entry(Prop::WIDTH).or_insert(Value::Int(w as i64));
+                props.entry(Prop::HEIGHT).or_insert(Value::Int(h as i64));
+            }
+        }
+        // La hoja del gauge mide la barra y la de disminución. El largo visible
+        // es `BARSIZE`, no el ancho entero. Manual sin nombre de `BARSIZE`:
+        // **no confirmado**.
+        if kind == CmdType::GaugeNew {
+            let bar = props.get(&Prop::BARSIZE).map(Value::as_int).unwrap_or(0);
+            if bar > 0 {
+                if props
+                    .get(&Prop::ORIENTATION)
+                    .map(Value::as_int)
+                    .unwrap_or(0)
+                    == 0
+                {
+                    props.insert(Prop::WIDTH, Value::Int(bar));
+                } else {
+                    props.insert(Prop::HEIGHT, Value::Int(bar));
+                }
+            }
         }
         self.scene
             .create_as(&name, Kind::from_cmd(c.kind), c.kind, props);
