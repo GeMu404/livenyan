@@ -105,18 +105,21 @@ impl Vm {
         }
         self.video_generation = self.video_generation.wrapping_add(1);
         let generation = self.video_generation;
-        let decoder = self
-            .assets
-            .data()
-            .resolve(&src, VIDEO_EXTS)
+        let source = self.assets.data();
+        let stem = src.rsplit_once('.').map_or(src.as_str(), |(stem, _)| stem);
+        let resolved = if src.to_ascii_lowercase().ends_with(".wmv") {
+            source.resolve(stem, &[".mp4", ".gal", ".wmv"])
+        } else {
+            source.resolve(stem, VIDEO_EXTS)
+        }
+        .or_else(|| source.resolve(&src, VIDEO_EXTS));
+        let decoder = resolved
             .ok_or_else(|| format!("video asset not found: {src:?}"))
             .and_then(|file| {
                 let started = std::time::Instant::now();
-                let data = self
-                    .assets
-                    .data()
+                let data = source
                     .read(&file)
-                    .map_err(|e| format!("{file}: {e}"))?;
+                    .map_err(|error| format!("{file}: {error}"))?;
                 let repeat = props.get(&Prop::REPEAT).is_some_and(Value::truthy);
                 // Un solo temp: probe nativo + decode sin scale.
                 let (decoder, native_w, native_h) =
