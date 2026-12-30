@@ -84,7 +84,8 @@ IDs de otros tipos de texto se ignoran.
 botones `.lpm`. Oculta imágenes y animaciones. El texto del juego
 sigue en sus cajas, con el mismo formato que el render normal.
 
-Los `Movie` WMV se decodifican con `ffmpeg` en el `PATH`.
+Los `Movie` prefieren `{stem}.gal` (GaleX, sin proceso). Si no hay, el WMV
+se decodifica con `ffmpeg` en el `PATH`.
 Repetición, pausa y stop siguen las props y comandos del script.
 Se respetan los timestamps. Si showinfo no da `pts_time`, el clip sigue a 30 fps.
 El VM guarda un búfer acotado alrededor del playhead.
