@@ -225,7 +225,7 @@ Diseño estable: **no** son bugs ni “hasta que haya 1:1”.
 | GETCINEMAPROP / SETCINEMAPROP | `partial` / `no confirmado` | Clip con nombre (`script.html`). Solo `COP_SOURCE` (`calc.html`). El número 65 es pista livemaker_player. El nombre del clip está en LCM/LMT v113 |
 | ADDARRAY / INSERTARRAY / DELETEARRAY / TRIMARRAY | `ok` | Concatenan o recortan 1D según los ejemplos de `calc.html` |
 | GETDISPLAYMODE | `ok` | Siempre 0 (**I10**) |
-| DB* | `ok` / `partial` | Subset en `src/db.rs`. `DBClearTable` borra todas las tablas; `DBClearRecord` borra los registros y deja los campos (`calc.html`). Nombre omitido: tabla activa. Nombre inexistente: FALSE, sin tocar la activa (**no confirmado** si LiveMaker hace otra cosa) |
+| DB* | `ok` / `partial` | Subset en `src/db.rs`. `DBCreateTable` deja la tabla activa (`calc.html`). El TSV usa la primera línea como campos: el nombre es el primer token (`nombre tipo longitud`, `calc.html`). `DBClearTable` borra todas las tablas; `DBClearRecord` borra los registros y deja los campos (`calc.html`). Nombre omitido: tabla activa. Nombre inexistente: FALSE, sin tocar la activa (**no confirmado** si LiveMaker hace otra cosa) |
 | Resto unimpl | `unimpl` | `unimpl:func …` en `--trace` |
 
 ---

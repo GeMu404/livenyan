@@ -62,6 +62,10 @@ pub struct Db {
     pub active: String,
 }
 
+fn tsv_field_name(spec: &str) -> String {
+    spec.split_whitespace().next().unwrap_or("").to_string()
+}
+
 fn typed(f: u8, v: Value) -> Value {
     match f {
         Func::DBGETINT | Func::DBDIRECTGETINT => Value::Int(v.as_int()),
@@ -83,14 +87,15 @@ impl Db {
         (self.active.clone(), a)
     }
 
-    /// Carga TSV: primera línea = nombres de campo.
+    /// Carga TSV: primera línea = campos (`calc.html`: «nombre tipo longitud»).
+    /// El nombre es el primer token; `DBGetInt` busca por ese nombre.
     pub fn load_tsv(&mut self, table: &str, text: &str) -> usize {
         let t = self.tables.entry(table.to_string()).or_default();
         let mut lines = text.lines().filter(|l| !l.is_empty());
         if t.fields.is_empty()
             && let Some(h) = lines.next()
         {
-            t.fields = h.split('\t').map(|s| s.to_string()).collect();
+            t.fields = h.split('\t').map(tsv_field_name).collect();
         }
         for l in lines {
             let mut row: Vec<Value> = l.split('\t').map(|s| Value::Str(s.to_string())).collect();
@@ -110,12 +115,11 @@ impl Db {
         let s = |v: &[Value], i: usize| v.get(i).map(|x| x.as_str()).unwrap_or_default();
         let n = |v: &[Value], i: usize| v.get(i).map(|x| x.as_int()).unwrap_or(0);
         Some(match f {
+            // calc.html: DBCreateTable crea la tabla y la deja activa.
             Func::DBCREATETABLE => {
                 let name = s(a, 0);
                 self.tables.insert(name.clone(), Table::default());
-                if self.active.is_empty() {
-                    self.active = name;
-                }
+                self.active = name;
                 Value::Bool(true)
             }
             Func::DBDELETETABLE => Value::Bool(self.tables.remove(&s(a, 0)).is_some()),
@@ -396,6 +400,31 @@ mod tests {
         );
         assert_eq!(
             db.call(Func::DBRECORDCOUNT, &[Value::Str("t".into())], &load),
+            Some(Value::Int(0))
+        );
+    }
+
+    #[test]
+    fn create_table_becomes_active_and_tsv_keeps_the_field_name() {
+        let mut db = Db::default();
+        let load = |_: &str| Some("0 int\t1 int\n 1\t 0\n".to_string());
+        db.call(Func::DBCREATETABLE, &[Value::Str("prev".into())], &load);
+        db.call(Func::DBCREATETABLE, &[Value::Str("map".into())], &load);
+        assert_eq!(db.active, "map");
+        assert_eq!(
+            db.call(Func::DBLOADTSVFILE, &[Value::Str("map.txt".into())], &load),
+            Some(Value::Int(1))
+        );
+        assert_eq!(
+            db.call(Func::DBGETINT, &[Value::Int(0)], &load),
+            Some(Value::Int(1))
+        );
+        assert_eq!(
+            db.call(Func::DBGETINT, &[Value::Int(1)], &load),
+            Some(Value::Int(0))
+        );
+        assert_eq!(
+            db.call(Func::DBRECORDCOUNT, &[Value::Str("prev".into())], &load),
             Some(Value::Int(0))
         );
     }
