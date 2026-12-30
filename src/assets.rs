@@ -7,6 +7,7 @@ use crate::lsb::Lsb;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use std::collections::HashMap;
 use std::io::Cursor;
+use std::mem::size_of;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
@@ -23,7 +24,7 @@ pub struct Pcm {
 pub enum Asset {
     Image(Arc<gal::Image>),
     Sound(Arc<Pcm>),
-    Script(Arc<Lsb>),
+    Script { script: Arc<Lsb>, bytes: usize },
     Bytes(Arc<Vec<u8>>),
     Failed(Arc<str>),
 }
@@ -31,13 +32,134 @@ pub enum Asset {
 impl Asset {
     fn bytes(&self) -> usize {
         match self {
-            Asset::Image(i) => i.rgba.len(),
+            Asset::Image(i) => i.frames.iter().fold(i.rgba.len(), |bytes, frame| {
+                bytes.saturating_add(frame.len())
+            }),
             Asset::Sound(p) => p.samples.len() * 2,
-            Asset::Script(_) => 64 * 1024,
+            Asset::Script { bytes, .. } => *bytes,
             Asset::Bytes(b) => b.len(),
             Asset::Failed(_) => 0,
         }
     }
+}
+
+fn script_heap_bytes(script: &Lsb) -> usize {
+    fn string_bytes(value: &String) -> usize {
+        value.capacity()
+    }
+
+    fn parser_bytes(parser: &crate::lsb::LiveParser) -> usize {
+        parser
+            .entries
+            .capacity()
+            .saturating_mul(size_of::<crate::lsb::OpeData>())
+            .saturating_add(parser.entries.iter().fold(0usize, |bytes, entry| {
+                bytes
+                    .saturating_add(string_bytes(&entry.name))
+                    .saturating_add(
+                        entry
+                            .operands
+                            .capacity()
+                            .saturating_mul(size_of::<crate::lsb::Param>()),
+                    )
+                    .saturating_add(entry.operands.iter().fold(0usize, |bytes, operand| {
+                        match operand {
+                            crate::lsb::Param::Var(value) | crate::lsb::Param::Str(value) => {
+                                bytes.saturating_add(string_bytes(value))
+                            }
+                            _ => bytes,
+                        }
+                    }))
+            }))
+    }
+
+    fn text_bytes(text: &crate::lsb::TpWord) -> usize {
+        text.decorators
+            .capacity()
+            .saturating_mul(size_of::<crate::lsb::tpword::Decorator>())
+            .saturating_add(text.decorators.iter().fold(0usize, |bytes, decorator| {
+                bytes.saturating_add(string_bytes(&decorator.ruby))
+            }))
+            .saturating_add(
+                text.conditions
+                    .capacity()
+                    .saturating_mul(size_of::<String>()),
+            )
+            .saturating_add(text.conditions.iter().fold(0usize, |bytes, value| {
+                bytes.saturating_add(string_bytes(value))
+            }))
+            .saturating_add(text.links.capacity().saturating_mul(size_of::<String>()))
+            .saturating_add(text.links.iter().fold(0usize, |bytes, value| {
+                bytes.saturating_add(string_bytes(value))
+            }))
+            .saturating_add(
+                text.body
+                    .capacity()
+                    .saturating_mul(size_of::<crate::lsb::tpword::Glyph>()),
+            )
+            .saturating_add(text.body.iter().fold(0usize, |bytes, glyph| {
+                let value = match glyph {
+                    crate::lsb::tpword::Glyph::Char { ch, .. } => string_bytes(ch),
+                    crate::lsb::tpword::Glyph::Event { event } => string_bytes(event),
+                    crate::lsb::tpword::Glyph::Var { name, .. } => string_bytes(name),
+                    crate::lsb::tpword::Glyph::Img { src, .. } => string_bytes(src),
+                    _ => 0,
+                };
+                bytes.saturating_add(value)
+            }))
+    }
+
+    fn field_bytes(field: &crate::lsb::Field) -> usize {
+        match field {
+            crate::lsb::Field::Expr(parser) => parser_bytes(parser),
+            crate::lsb::Field::Exprs(parsers) => parsers
+                .capacity()
+                .saturating_mul(size_of::<crate::lsb::LiveParser>())
+                .saturating_add(parsers.iter().fold(0usize, |bytes, parser| {
+                    bytes.saturating_add(parser_bytes(parser))
+                })),
+            crate::lsb::Field::Str(value) => string_bytes(value),
+            crate::lsb::Field::Page(page) => string_bytes(&page.page),
+            crate::lsb::Field::Text(text) => text_bytes(text),
+            crate::lsb::Field::Props(props) => props
+                .capacity()
+                .saturating_mul(size_of::<(u8, crate::lsb::LiveParser)>())
+                .saturating_add(props.iter().fold(0usize, |bytes, (_, parser)| {
+                    bytes.saturating_add(parser_bytes(parser))
+                })),
+            crate::lsb::Field::U32(_) | crate::lsb::Field::Byte(_) => 0,
+        }
+    }
+
+    size_of::<Lsb>()
+        .saturating_add(string_bytes(&script.name))
+        .saturating_add(
+            script
+                .command_params
+                .capacity()
+                .saturating_mul(size_of::<Vec<u8>>()),
+        )
+        .saturating_add(script.command_params.iter().fold(0usize, |bytes, params| {
+            bytes.saturating_add(params.capacity())
+        }))
+        .saturating_add(
+            script
+                .commands
+                .capacity()
+                .saturating_mul(size_of::<crate::lsb::Command>()),
+        )
+        .saturating_add(script.commands.iter().fold(0usize, |bytes, command| {
+            bytes
+                .saturating_add(
+                    command
+                        .fields
+                        .capacity()
+                        .saturating_mul(size_of::<(&'static str, crate::lsb::Field)>()),
+                )
+                .saturating_add(command.fields.iter().fold(0usize, |bytes, (_, field)| {
+                    bytes.saturating_add(field_bytes(field))
+                }))
+        }))
 }
 
 enum Slot {
@@ -56,6 +178,7 @@ pub struct Stats {
 struct Shared {
     data: Arc<GameData>,
     slots: Mutex<(HashMap<String, Slot>, u64, usize)>, // (slots, reloj LRU, bytes)
+    image_decode: Mutex<()>,
     cv: Condvar,
     stats: Stats,
     cap_bytes: usize,
@@ -75,6 +198,10 @@ pub const ALL_EXTS: &[&str] = &[
 
 fn ext(name: &str) -> String {
     name.rsplit('.').next().unwrap_or("").to_ascii_lowercase()
+}
+
+fn is_streamed_video(name: &str) -> bool {
+    matches!(ext(name).as_str(), "mp4" | "wmv")
 }
 
 pub fn decode(data: &GameData, name: &str) -> Asset {
@@ -110,7 +237,13 @@ pub fn decode(data: &GameData, name: &str) -> Asset {
             .map(|p| Asset::Sound(Arc::new(p)))
             .unwrap_or_else(fail),
         "lsb" => match Lsb::parse(name, &raw) {
-            Ok(l) => Asset::Script(Arc::new(l)),
+            Ok(l) => {
+                let bytes = script_heap_bytes(&l);
+                Asset::Script {
+                    script: Arc::new(l),
+                    bytes,
+                }
+            }
             Err(e) => fail(e.0),
         },
         _ => Asset::Bytes(Arc::new(raw)),
@@ -169,6 +302,7 @@ impl Assets {
         let sh = Arc::new(Shared {
             data,
             slots: Mutex::new((HashMap::new(), 0, 0)),
+            image_decode: Mutex::new(()),
             cv: Condvar::new(),
             stats: Stats::default(),
             cap_bytes: cache_mb * 1024 * 1024,
@@ -198,7 +332,15 @@ impl Assets {
         &self.sh.stats
     }
 
+    pub fn cache_usage(&self) -> (usize, usize) {
+        let slots = self.sh.slots.lock().unwrap();
+        (slots.2, self.sh.cap_bytes)
+    }
+
     fn enqueue(&self, name: &str, urgent: bool) {
+        if is_streamed_video(name) {
+            return;
+        }
         let mut g = self.sh.slots.lock().unwrap();
         if g.0.contains_key(name) {
             return;
@@ -243,6 +385,10 @@ impl Assets {
 
     /// Obtiene el recurso; si nadie lo está decodificando lo decodifica en este hilo.
     pub fn get(&self, name: &str) -> Asset {
+        if is_streamed_video(name) {
+            self.sh.stats.sync_loads.fetch_add(1, Ordering::Relaxed);
+            return timed_decode(&self.sh, name);
+        }
         let mut g = self.sh.slots.lock().unwrap();
         loop {
             g.1 += 1;
@@ -270,7 +416,7 @@ impl Assets {
 
     pub fn script(&self, name: &str) -> Option<Arc<Lsb>> {
         match self.get(name) {
-            Asset::Script(s) => Some(s),
+            Asset::Script { script, .. } => Some(script),
             Asset::Failed(e) => {
                 log::error!("{e}");
                 None
@@ -282,6 +428,7 @@ impl Assets {
 
 fn timed_decode(sh: &Shared, name: &str) -> Asset {
     let t = Instant::now();
+    let _image_decode = is_image(name).then(|| sh.image_decode.lock().unwrap());
     let a = decode(&sh.data, name);
     let ms = t.elapsed().as_secs_f64() * 1000.0;
     sh.stats.decoded.fetch_add(1, Ordering::Relaxed);
@@ -290,7 +437,7 @@ fn timed_decode(sh: &Shared, name: &str) -> Asset {
         .fetch_add(t.elapsed().as_micros() as usize, Ordering::Relaxed);
     match &a {
         Asset::Failed(e) => log::warn!("decode failed: {e}"),
-        Asset::Script(script) => log::info!(
+        Asset::Script { script, .. } => log::info!(
             "load script {name}: {} commands in {ms:.1} ms",
             script.commands.len()
         ),
@@ -313,20 +460,22 @@ fn timed_decode(sh: &Shared, name: &str) -> Asset {
     a
 }
 
+fn is_image(name: &str) -> bool {
+    matches!(ext(name).as_str(), "gal" | "png" | "jpg" | "jpeg" | "bmp")
+}
+
 fn store(sh: &Shared, name: &str, a: Asset) {
     let mut g = sh.slots.lock().unwrap();
     g.1 += 1;
     let clock = g.1;
     g.2 += a.bytes();
     g.0.insert(name.to_string(), Slot::Ready(a, clock));
-    // Expulsión LRU aproximada si superamos el límite (nunca scripts)
+    // Expulsión LRU aproximada; las referencias activas sobreviven mediante Arc.
     if g.2 > sh.cap_bytes {
         let mut v: Vec<(u64, String, usize)> =
             g.0.iter()
                 .filter_map(|(k, s)| match s {
-                    Slot::Ready(a, t) if !matches!(a, Asset::Script(_)) => {
-                        Some((*t, k.clone(), a.bytes()))
-                    }
+                    Slot::Ready(a, t) => Some((*t, k.clone(), a.bytes())),
                     _ => None,
                 })
                 .collect();
@@ -360,6 +509,65 @@ fn worker(sh: Arc<Shared>, urgent: Receiver<String>, prefetch: Receiver<String>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn video_assets_are_never_queued_or_cached() {
+        let p =
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/game.exe");
+        let data = GameData::open(&p).unwrap();
+        let assets = Assets::new(data, 1, 64);
+
+        assets.prefetch("missing.wmv");
+        assets.request("missing.WMV");
+        assert!(assets.sh.slots.lock().unwrap().0.is_empty());
+
+        assert!(matches!(assets.get("missing.wmv"), Asset::Failed(_)));
+        assert!(assets.sh.slots.lock().unwrap().0.is_empty());
+    }
+
+    #[test]
+    fn parsed_scripts_are_accounted_and_evicted_by_lru() {
+        let p =
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/game.exe");
+        let data = GameData::open(&p).unwrap();
+        let assets = Assets::new(data, 1, 0);
+
+        let Asset::Script { script, bytes } = assets.get("sub.lsb") else {
+            panic!("expected parsed script");
+        };
+        assert!(!script.commands.is_empty());
+        assert!(bytes >= size_of::<Lsb>());
+        assert_eq!(assets.cache_usage(), (0, 0));
+    }
+
+    #[test]
+    fn image_decode_gate_only_matches_image_assets() {
+        for name in [
+            "scene.GAL",
+            "button.png",
+            "photo.jpeg",
+            "map.bmp",
+            "portrait.jpg",
+        ] {
+            assert!(is_image(name), "{name}");
+        }
+        for name in ["voice.ogg", "music.wav", "script.lsb", "data.bin"] {
+            assert!(!is_image(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn image_bytes_include_all_animation_frames() {
+        let image = gal::Image {
+            w: 2,
+            h: 2,
+            rgba: vec![0; 16],
+            frames: vec![vec![0; 16], vec![0; 16]],
+            delays: vec![100, 100, 100],
+        };
+
+        assert_eq!(Asset::Image(Arc::new(image)).bytes(), 48);
+    }
 
     #[test]
     fn wav_decode_rejects_truncated_samples() {

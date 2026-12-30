@@ -89,8 +89,13 @@ Repetición, pausa y stop siguen las props y comandos del script.
 Se respetan los timestamps; no se fuerza 30 FPS.
 El VM guarda un búfer acotado alrededor del playhead.
 El audio del WMV no se reproduce.
+Los archivos de video se leen al iniciar cada reproducción y no se retienen
+en la caché CPU de assets.
 
 Imágenes y frames GAL comparten una caché GPU LRU de 256 MiB.
+Las decodificaciones de imágenes se ejecutan de a una para no superponer
+sus buffers temporales; scripts y audio siguen en el pool de workers.
+La caché CPU aplica LRU también a scripts parseados.
 Al cambiar de escena se sueltan recursos recientes.
 Una textura ya usada en el frame no se echa mientras se dibuja.
 Si la escena pasa el presupuesto, la caché puede pasarse un rato

@@ -144,7 +144,7 @@ impl Default for AssetsCfg {
         Self {
             threads: 0,
             prefetch_lookahead: 200,
-            cache_mb: 768,
+            cache_mb: 256,
         }
     }
 }
