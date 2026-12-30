@@ -75,10 +75,10 @@ Ids: `src/lsb/names.rs`. Parse: `src/lsb/mod.rs`.
 |----|-----|--------|-------------------------------|--------------|----------------|
 | 0–2 | If / Elseif / Else | `ok` | Bifurcación por Calc | Igual | flujo estándar |
 | 3 | Label | `ok` | Marca | Trace / destino Jump | |
-| 4 | Jump | `ok` | Salto a Page[:Label] | `goto_script` | |
+| 4 | Jump | `ok` | Salto a Page[:Label] | `goto_script`. Un salto hacia atrás en el mismo script cede el paso lógico de 16 ms: **interpretación livenyan** (el manual no habla de frames; sin ese corte un bucle de mapa avanza una vez por present y a 144 Hz el paso queda más corto que `PropMotion`) | `object.html` tiempo de `PropMotion` en ms; tasa del runtime original **no confirmado** |
 | 5 | Call | `ok` | Llamada con stack | Stack + `@ParamStr` / `@ParamCount` | `sequence.html`: args por `@ParamStr[0…]`. Pista: livemaker_player COMP-0010 |
 | 6 | Exit | `ok` | Return si Calc | `do_return` | |
-| 7 | Wait | `ok` / `no confirmado` | Espera tiempo / cond | Implementado; Wait 0 edge | Comentarios en `step_wait` |
+| 7 | Wait | `ok` / `no confirmado` | Espera tiempo / cond | Implementado; Wait 0 edge. El Wait 0 literal cede un paso lógico de 16 ms, no un present | Comentarios en `step_wait` |
 | 8–10 | BoxNew / ImgNew / MesNew | `ok` / `no confirmado` | Crear componentes | `step_obj_new`. Recrear un visual conserva el anterior como `nombre_2` (manual calla; pista livemaker_player `16DA58`). Imagen y tile: `PR_BRIGHTNESS` 0 igual, 255 blanco, -255 negro | `graphic.html` 明るさ |
 | 11 | Timer | `ok` | Temporizador | Timers + eventos | |
 | 12 | Movie | `ok` / `partial` | Vídeo | GaleX anim si magic/stem `.gal` (piso); si no ffmpeg CLI; decode **nativo** (I1, I17). `ALPHA`≤0 al crear → 255 (**experimento**). Sin `pts_time` de showinfo, pacing a 30 fps | Manual size; **interpretación** latencia/port |
@@ -97,7 +97,7 @@ Ids: `src/lsb/names.rs`. Parse: `src/lsb/mod.rs`.
 | 28 | TextClr | `ok` | Vaciar texto caja | | |
 | 29 | CallHist | `ok` | Volcar historial | | |
 | 30 | Button | `ok` | Botón | | |
-| 31–35 | While* / Break / Continue | `ok` | Bucles | WhileInit y un WhileLoop con trabajo siguen en el mismo frame. Una vuelta que solo sondea control (While/If/WhileLoop) cede el frame: **interpretación livenyan** (el menú de espera no trae Wait; el presupuesto no debe cortarlo). El presupuesto corta un bucle que no cede | `sequence.html`「ループ」; pista: port Android / livemaker_player COMP-SAVEFLOW-01 |
+| 31–35 | While* / Break / Continue | `ok` | Bucles | WhileInit y un WhileLoop con trabajo siguen en el mismo paso lógico. Una vuelta que solo sondea control (While/If/WhileLoop) cede ese paso de 16 ms: **interpretación livenyan** (el menú de espera no trae Wait; el presupuesto no debe cortarlo). El presupuesto corta un bucle que no cede | `sequence.html`「ループ」; pista: port Android / livemaker_player COMP-SAVEFLOW-01 |
 | 36–37 | ParticleNew / FireNew | `partial` | FX | Particle: modos `PM_*` y params de `graphic.html`. El paso de 60 Hz y las curvas son **interpretación livenyan**. Los enteros `PM_*` 0–4: **no confirmado**. SOURCE `.lmt` todavía no anima cada partícula. Fire: `PR_POWER` y tamaño `ORIG*`×zoom (`graphic.html`). Difusión, paleta y paso de 40 ms: **interpretación livenyan**. ORIG ausente → 8: **no confirmado**. Lado del búfer tope 1024 para que `w*h` no desborde: **interpretación livenyan** | `graphic.html` |
 | 38–39 | GameSave / GameLoad | `ok` | Save slots | Snapshot de globals (con arrays), escena, cabinets, pila y grupos `PushVar`. Tras cargar se reanuda en la línea siguiente al `GameSave`; si `Page` no está vacío se llama esa página (`file.html` ロード後コール先). Slots `NySave103`/`NySave104` siguen cargando; `NySave105` guarda el `CmdType` de cada objeto. `NySave103` no tiene PC: el salto legado a `Page` se conserva. Un slot 104/105 con snapshot truncado o ilegible no carga: warn y error, sin caer al salto legado. Guardar no reescribe un `save.dat` dañado: si falta la cabecera VF o una entrada no se lee, la escritura falla y el archivo queda igual | `file.html` 現在の状態 |
 | 40 | PCReset | `ok` | PC → Page; AllClear = stack | `step_pc_reset` | **fuente primaria** `sequence.html`「PCリセット」 |
@@ -170,6 +170,7 @@ Diseño estable: **no** son bugs ni “hasta que haya 1:1”.
 | I15 | Idle tras clic | El idle del cuadro sondea `@RClick` al volver el handler | Si el idle del inicio del frame no corrió porque había un evento, se dispara otra vez antes de borrar el flanco | Sin eso el menú de botón derecho abre y el mismo clic avanza el texto. Pista: port Android de livenyan |
 | I16 | MIDI | Mapper Win32 / DLS del sistema | Sintetizador propio (seno + ruido en el canal 10). `@MidiPort` / `@MidiPorts` exponen un solo puerto `livenyan` | Linux no tiene el mapper ni `gm.dls`. El timbre no es el de Windows |
 | I17 | Movie backends | Solo WMV + proceso `ffmpeg` | Dispatcher: GaleX multi-frame+delays (sin `Command`) o ffmpeg CLI si el host lo tiene; al resolver asset se prefiere `{stem}.gal` | Desktop sin PATH; scripts siguen apuntando a `.wmv` |
+| I18 | Paso lógico del script | Un present = un ceder de Wait 0 / salto atrás / While de sondeo | Motions y GAL siguen `now`. El script cede como mucho cada 16 ms, aunque el monitor vaya a 144 Hz | Si no, el bucle de mapa suma una casilla por cada present y el paso deja de seguir el reloj. 16 ms = `--trace`. Tasa original **no confirmado** |
 
 ## Huecos / temporales (ejecución posible, deuda o duda)
 

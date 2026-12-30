@@ -1989,6 +1989,14 @@ fn backward_jump_yields_the_rest_of_the_frame() {
 
     assert_eq!(steps, 6);
     assert_eq!(vm.location(), "00000001.lsb:2");
+
+    let held = vm.update(7.0, 1_000);
+    assert_eq!(held, 0);
+    assert_eq!(vm.location(), "00000001.lsb:2");
+
+    let next = vm.update(16.0, 1_000);
+    assert!(next > 0);
+    assert_eq!(vm.location(), "00000001.lsb:2");
 }
 
 #[test]

@@ -444,6 +444,10 @@ pub struct Vm {
     pub skip: bool,
     pub queue: std::collections::VecDeque<ObjEvent>,
     yielded: bool,
+    /// Reloj del último `update`. `None` hasta el primer paso lógico.
+    logic_clock_ms: Option<f64>,
+    /// Milisegundos acumulados hacia el siguiente paso lógico.
+    logic_accum_ms: f64,
     budget_location: Option<String>,
     last_budget_report_ms: f64,
     pressed_keys: HashSet<usize>,
@@ -554,6 +558,11 @@ pub(crate) struct QuakeState {
 
 /// Baseline cps para TEXTSPD relativo (**interpretación livenyan** = `TextCfg::speed_cps` default).
 pub(crate) const TEXT_SPEED_BASELINE_CPS: f64 = 60.0;
+/// Paso del script cooperativo. El present puede ir a la tasa del monitor;
+/// Wait 0, el salto hacia atrás y el While de sondeo ceden este intervalo.
+/// 16 ms es el paso de `--trace` y de los tests. La tasa del runtime original:
+/// **no confirmado**. **interpretación livenyan**.
+pub(crate) const LOGIC_STEP_MS: f64 = 16.0;
 /// Factor TXSPS (スロー): periodo × N (**interpretación**; manual sin ratio).
 pub(crate) const TEXT_SPEED_SLOW_FACTOR: f64 = 3.0;
 
@@ -859,6 +868,8 @@ impl Vm {
             skip: false,
             queue: Default::default(),
             yielded: false,
+            logic_clock_ms: None,
+            logic_accum_ms: 0.0,
             budget_location: None,
             last_budget_report_ms: f64::NEG_INFINITY,
             pressed_keys: HashSet::new(),
@@ -1813,8 +1824,31 @@ impl Vm {
         }
     }
 
-    /// Avanza un frame: reloj, animaciones, texto, eventos y ejecución
-    /// cooperativa (un While/Wait 0 cede el resto del frame).
+    /// `true` cuando toca otro tramo de script. El primer `update` siempre corre.
+    /// Un present más corto que `LOGIC_STEP_MS` solo adelanta el reloj de escena.
+    fn take_logic_slice(&mut self, now: f64) -> bool {
+        let Some(previous) = self.logic_clock_ms else {
+            self.logic_clock_ms = Some(now);
+            self.logic_accum_ms = 0.0;
+            return true;
+        };
+        let dt = (now - previous).max(0.0);
+        self.logic_clock_ms = Some(now);
+        self.logic_accum_ms += dt;
+        if self.logic_accum_ms + 1e-6 < LOGIC_STEP_MS {
+            return false;
+        }
+        self.logic_accum_ms -= LOGIC_STEP_MS;
+        // Un tirón no encadena pasos: el sobrante queda en un solo intervalo.
+        if self.logic_accum_ms > LOGIC_STEP_MS {
+            self.logic_accum_ms = LOGIC_STEP_MS;
+        }
+        true
+    }
+
+    /// Avanza un present: motions y animaciones siguen `now`. El script
+    /// cooperativo (Wait 0, salto hacia atrás, While sin trabajo) corre como
+    /// mucho un paso cada `LOGIC_STEP_MS`.
     pub fn update(&mut self, now: f64, budget: usize) -> usize {
         self.now = now;
         self.frame_id = self.frame_id.saturating_add(1);
@@ -1843,12 +1877,21 @@ impl Vm {
                 self.reapply_modal_menu();
             }
         }
-        self.update_timers();
+        let logic = self.take_logic_slice(now);
+        if logic {
+            self.update_timers();
+        }
         self.update_anims();
         self.update_particles();
         self.update_fires();
         self.update_cinemas();
         self.update_videos();
+        if !logic {
+            // El texto sigue el reloj aunque este present no ceda un paso de script.
+            self.update_plays();
+            self.budget_location = None;
+            return 0;
+        }
         self.fire_message_idle();
         self.dispatch_events();
         self.yielded = false;
