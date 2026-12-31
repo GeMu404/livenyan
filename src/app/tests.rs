@@ -3,8 +3,9 @@ use super::{
     edit_key_code, estimated_texture_bytes, gal_animation_frame, image_texture_cache_evictions,
     inferred_mask_group, interpolation_group_key, is_toolbar_visible, menu_content_rows,
     menu_geometry, menu_geometry_with_width, menu_hit, menu_hit_rows, menu_scrollbar_geometry,
-    motion_ignores_host_alpha, picture_present_floor, should_interpolate_gal, toolbar_contains,
-    toolbar_hit, toolbar_in_reveal_strip, update_toolbar_open, waits_for_picture,
+    motion_ignores_host_alpha, picture_present_floor, picture_source_needs_decode,
+    should_interpolate_gal, toolbar_contains, toolbar_hit, toolbar_in_reveal_strip,
+    update_toolbar_open, waits_for_picture,
 };
 use crate::interpolation::InterpolationMode;
 use crate::lsb::{Prop, expr::Value};
@@ -36,6 +37,14 @@ fn scene_cut_waits_for_the_picture_not_the_map() {
     assert!(waits_for_picture(100, floor));
     assert!(!waits_for_picture(505, floor));
     assert!(!waits_for_picture(1102, floor));
+}
+
+#[test]
+fn cinema_source_does_not_hold_the_picture_band() {
+    assert!(picture_source_needs_decode("title.gal"));
+    assert!(picture_source_needs_decode("FACE.PNG"));
+    assert!(!picture_source_needs_decode("title.lcm"));
+    assert!(!picture_source_needs_decode("motion.lmt"));
 }
 
 #[test]
@@ -197,13 +206,13 @@ fn texture_memory_estimate_uses_rgba_bytes_and_saturates() {
 
 #[test]
 fn crossfade_requires_opaque_frames_and_an_opaque_object() {
-    let image = crate::gal::Image {
-        w: 1,
-        h: 1,
-        rgba: vec![10, 20, 30, 255],
-        frames: vec![vec![30, 20, 10, 255], vec![30, 20, 10, 0]],
-        delays: vec![100, 100, 100],
-    };
+    let image = crate::gal::Image::packed(
+        1,
+        1,
+        vec![10, 20, 30, 255],
+        vec![vec![30, 20, 10, 255], vec![30, 20, 10, 0]],
+        vec![100, 100, 100],
+    );
 
     assert!(super::can_crossfade_frames(&image, 0, 1, 255));
     assert!(!super::can_crossfade_frames(&image, 0, 2, 255));
@@ -527,5 +536,228 @@ fn native_menu_with_short_suboptions_expands_without_clipping_rows() {
     assert_eq!(
         menu_hit_rows(&content_rows, 30.0, content_rows[1].y + 1.0),
         Some(1)
+    );
+}
+
+#[cfg(not(target_os = "vita"))]
+#[test]
+fn adapter_uploads_later_gal_frames_for_scene_animation() {
+    use super::adapter::Adapter;
+    use crate::archive::GameData;
+    use crate::assets::Assets;
+    use crate::config::Config;
+    use crate::interpolation::InterpolationMode;
+    use crate::present::GpuPresenter;
+    use crate::vm::{Options, Vm};
+    use std::hash::{Hash, Hasher};
+    use std::sync::Arc;
+
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/evt10");
+    let data = GameData::open(&path).unwrap();
+    let assets = Arc::new(Assets::new(data, 2, 64));
+    let mut vm = Vm::new(
+        assets.clone(),
+        "ゲームメイン.lsb",
+        Options {
+            screen: (800, 600),
+            cinema_ms: 0.0,
+            text_cps: 0.0,
+            lookahead: 0,
+            trace: false,
+            trace_conds: false,
+            pick: None,
+            show_text: false,
+        },
+    )
+    .unwrap();
+    let mut adapter = Adapter::new();
+    let mut gpu = match GpuPresenter::offscreen() {
+        Ok(gpu) => gpu,
+        Err(error) => {
+            eprintln!("skip adapter anim: {error}");
+            return;
+        }
+    };
+    let cfg = Config::default();
+    vm.update(0.0, 20_000);
+    if let Some(logo) = vm.scene.get_mut("logo") {
+        logo.props
+            .insert(crate::lsb::Prop::REPEAT, crate::lsb::expr::Value::Bool(true));
+    }
+    let mut hashes = Vec::new();
+    let mut uploaded = Vec::new();
+    for now in [0.0, 80.0, 320.0, 400.0] {
+        vm.update(now, 20_000);
+        let objects: Vec<_> = vm.scene.draw_order().into_iter().cloned().collect();
+        adapter.prepare_scene(&assets, &vm, &objects);
+        adapter.request_visible_frames(&assets, &vm, &objects);
+        let start = std::time::Instant::now();
+        let mut frame = None;
+        while start.elapsed().as_millis() < 2000 {
+            gpu.pump_uploads(&adapter.store).unwrap();
+            if adapter.picture_ready(&assets, &vm, &objects) {
+                let (built, _) = adapter.build_frame(
+                    &assets,
+                    &mut vm,
+                    &objects,
+                    None,
+                    &cfg,
+                    (800, 600),
+                    false,
+                    InterpolationMode::Off,
+                    1.0,
+                    usize::MAX,
+                );
+                gpu.pump_uploads(&adapter.store).unwrap();
+                gpu.submit_offscreen(&adapter.store, &built, 800, 600)
+                    .unwrap();
+                frame = Some(built);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(frame.is_some(), "picture never ready at {now}");
+        let pixels = gpu.capture(&adapter.store, 800, 600).unwrap();
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        pixels.hash(&mut hasher);
+        hashes.push(hasher.finish());
+        uploaded.push((
+            vm.scene.get("logo").map(|object| object.display_frame()),
+            adapter.store.uploaded_frame("anim.gal"),
+        ));
+    }
+    assert!(
+        hashes[0] != hashes[1] || hashes[1] != hashes[2],
+        "scene animation stayed on one picture: uploaded={uploaded:?}"
+    );
+    assert_eq!(
+        uploaded.last().and_then(|(_, frame)| *frame),
+        Some(0),
+        "loop wrap must rewrite frame 0: {uploaded:?}"
+    );
+}
+
+#[cfg(not(target_os = "vita"))]
+#[test]
+fn adapter_uploads_later_gal_frames_for_cinema_animation() {
+    use super::adapter::Adapter;
+    use crate::archive::GameData;
+    use crate::assets::Assets;
+    use crate::config::Config;
+    use crate::interpolation::InterpolationMode;
+    use crate::lsb::{Prop, expr::Value};
+    use crate::present::GpuPresenter;
+    use crate::scene::Kind;
+    use crate::vm::{Options, Vm};
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/evt10");
+    let data = GameData::open(&path).unwrap();
+    let assets = Arc::new(Assets::new(data, 2, 64));
+    let mut vm = Vm::new(
+        assets.clone(),
+        "ゲームメイン.lsb",
+        Options {
+            screen: (800, 600),
+            cinema_ms: 0.0,
+            text_cps: 0.0,
+            lookahead: 0,
+            trace: false,
+            trace_conds: false,
+            pick: None,
+            show_text: false,
+        },
+    )
+    .unwrap();
+    vm.update(0.0, 20_000);
+    if let Some(logo) = vm.scene.get_mut("logo") {
+        logo.props.insert(Prop::VISIBLE, Value::Bool(false));
+    }
+    let mut props = HashMap::new();
+    props.insert(Prop::SOURCE, Value::Str("clip.lcm".into()));
+    props.insert(Prop::VISIBLE, Value::Bool(true));
+    vm.scene.create("cinema", Kind::Image, props);
+    vm.start_lcm_movie(
+        "cinema",
+        crate::lcm::Movie {
+            width: 16,
+            height: 8,
+            duration_frames: 120,
+            clips: vec![crate::lcm::Track {
+                previous: None,
+                start: 0,
+                duration: 120,
+                order: 0,
+                pivot: [0, 0],
+                position_start: [0, 0],
+                position_end: [0, 0],
+                position_curve: [0, 0],
+                scale_x: [1.0, 1.0],
+                scale_y: [1.0, 1.0],
+                scale_curve: [0, 0],
+                opacity_start: 255,
+                opacity_end: 255,
+                angle: [0.0, 0.0],
+                angle_curve: 0,
+                clip_origin: [[0, 0], [0, 0]],
+                clip_size: [[0, 0], [0, 0]],
+                clip_curve: [0, 0],
+                period: 120,
+                flags: [false, false, false],
+                name: "anim".into(),
+                content: crate::lcm::TrackContent::Image("anim.gal".into()),
+            }],
+        },
+    );
+    let mut adapter = Adapter::new();
+    let mut gpu = match GpuPresenter::offscreen() {
+        Ok(gpu) => gpu,
+        Err(error) => {
+            eprintln!("skip cinema anim: {error}");
+            return;
+        }
+    };
+    let cfg = Config::default();
+    let mut uploaded = Vec::new();
+    for now in [0.0, 80.0, 400.0] {
+        vm.update(now, 20_000);
+        let objects: Vec<_> = vm.scene.draw_order().into_iter().cloned().collect();
+        adapter.prepare_scene(&assets, &vm, &objects);
+        adapter.request_visible_frames(&assets, &vm, &objects);
+        let start = std::time::Instant::now();
+        let mut ready = false;
+        while start.elapsed().as_millis() < 2000 {
+            gpu.pump_uploads(&adapter.store).unwrap();
+            if adapter.store.ready("anim.gal") {
+
+                let (built, _) = adapter.build_frame(
+                    &assets,
+                    &mut vm,
+                    &objects,
+                    None,
+                    &cfg,
+                    (800, 600),
+                    false,
+                    InterpolationMode::Off,
+                    1.0,
+                    usize::MAX,
+                );
+                gpu.pump_uploads(&adapter.store).unwrap();
+                gpu.submit_offscreen(&adapter.store, &built, 800, 600)
+                    .unwrap();
+                ready = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(ready, "cinema GAL never reached GPU at {now}");
+        uploaded.push(adapter.store.uploaded_frame("anim.gal"));
+    }
+    assert_eq!(
+        uploaded,
+        vec![Some(0), Some(1), Some(0)],
+        "cinema GAL frame delays {:?}",
+        adapter.store.delays("anim.gal")
     );
 }

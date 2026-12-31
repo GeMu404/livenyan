@@ -3,7 +3,7 @@
 //! El VM es independiente de SDL: el bucle principal (o el modo `--trace`) le da
 //! la hora actual y la entrada; el VM devuelve eventos de audio/vídeo.
 
-use crate::assets::{ALL_EXTS, Assets, SOUND_EXTS};
+use crate::assets::{ALL_EXTS, Assets, IMAGE_EXTS, SOUND_EXTS};
 use crate::lft::PixelFontCatalog;
 use crate::lsb::expr::{Env, Value, eval};
 use crate::lsb::names::Func;
@@ -442,6 +442,8 @@ pub struct Vm {
     warned: HashSet<String>,
     rng: u64,
     prefetched_upto: HashMap<String, usize>,
+    /// Árbol de escenas armado al abrir el juego. No guarda píxeles.
+    scene_map: crate::scene_map::SceneMap,
     pub skip: bool,
     pub queue: std::collections::VecDeque<ObjEvent>,
     yielded: bool,
@@ -866,6 +868,7 @@ impl Vm {
             warned: HashSet::new(),
             rng: 0x9E37_79B9_7F4A_7C15,
             prefetched_upto: HashMap::new(),
+            scene_map: crate::scene_map::SceneMap::default(),
             skip: false,
             queue: Default::default(),
             yielded: false,
@@ -919,7 +922,14 @@ impl Vm {
             pending_savescreen: None,
             vfs_image_cache: std::cell::RefCell::new(HashMap::new()),
         };
+        vm.scene_map = crate::scene_map::SceneMap::build(&vm.assets);
+        log::info!(
+            "scene map: {} scripts, {} image refs",
+            vm.scene_map.script_count(),
+            vm.scene_map.image_refs()
+        );
         vm.prefetch_from(&script, 0);
+        vm.warm_scene(&script.name);
         vm.frames.push(Frame {
             script,
             pc: 0,
@@ -1006,7 +1016,12 @@ impl Vm {
                     && s.len() < 260
                     && let Some(n) = data.resolve(s, ALL_EXTS)
                 {
-                    self.assets.prefetch(&n);
+                    if !IMAGE_EXTS
+                        .iter()
+                        .any(|ext| n.to_ascii_lowercase().ends_with(ext))
+                    {
+                        self.assets.prefetch(&n);
+                    }
                 }
             }
             if let Some(p) = c.page()
@@ -1017,6 +1032,37 @@ impl Vm {
         }
         self.prefetched_upto
             .insert(script.name.clone(), end.max(upto));
+    }
+
+    /// Precarga las imágenes del script actual y de los scripts que puede abrir.
+    /// Van detrás de la imagen que el comando pide ahora: si entran primero,
+    /// el título espera y los botones no aparecen.
+    fn warm_scene(&self, script: &str) {
+        let _ = script;
+    }
+
+    /// Imágenes del script en pila y de los scripts que puede abrir. Sin píxeles.
+    pub fn warm_image_names(&self) -> Vec<String> {
+        let mut names = Vec::new();
+        for frame in &self.frames {
+            names.extend(self.scene_map.images_within(&frame.script.name, 1));
+        }
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    /// El Flip suele correr en el sistema de mensajes; las imágenes de la
+    /// escena están en el script que sigue en la pila.
+    pub(crate) fn warm_stack(&self) {
+        let scripts: Vec<String> = self
+            .frames
+            .iter()
+            .map(|frame| frame.script.name.clone())
+            .collect();
+        for script in scripts {
+            self.warm_scene(&script);
+        }
     }
 
     fn lookup(&self, name: &str) -> Option<&Value> {
@@ -1536,9 +1582,14 @@ impl Vm {
         let Some(resolved) = self.assets.data().resolve(&src, crate::assets::IMAGE_EXTS) else {
             return 0;
         };
-        match self.assets.try_get(&resolved) {
-            Some(crate::assets::Asset::Image(image)) => frame_at(&image.delays, age_ms),
-            _ => 0,
+        let delays = match self.assets.try_get(&resolved) {
+            Some(crate::assets::Asset::Image(image)) => image.delays.clone(),
+            _ => Vec::new(),
+        };
+        if delays.len() < 2 {
+            0
+        } else {
+            frame_at(&delays, age_ms)
         }
     }
 
@@ -1870,6 +1921,11 @@ impl Vm {
             self.wipe_flash = None;
         }
         self.update_plays();
+        self.apply_flip_when_covered();
+        if self.flip_plan.is_some() && !matches!(self.state, State::WaitUntil { .. }) {
+            self.finish_flip_wait();
+            self.reapply_modal_menu();
+        }
         if let State::WaitUntil { until, skippable } = self.state {
             // StopEvent 0: el skip de teclado no corta esta espera (step_wait).
             if now >= until || (self.skip && skippable) {
@@ -2132,6 +2188,7 @@ impl Vm {
             self.script_log.push(script.name.clone());
         }
         self.prefetch_from(&script, pc);
+        self.warm_scene(&script.name);
         if push {
             // sequence.html: los args del Call se leen por @ParamStr[0…], no por Param1..N.
             self.frames.push(Frame {

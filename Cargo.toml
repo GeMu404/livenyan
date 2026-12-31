@@ -13,7 +13,7 @@ encoding_rs = "0.8.35"
 env_logger = "0.11.11"
 flate2 = "1.1.10"
 hound = "3.5.1"
-image = { version = "0.25.9", default-features = false, features = ["jpeg", "png"] }
+image = { version = "0.25.9", default-features = false, features = ["bmp", "jpeg", "png"] }
 lewton = "0.10.2"
 log = "0.4.34"
 sdl3 = { version = "0.20.0", features = ["unsafe_textures"] }
@@ -24,6 +24,9 @@ toml = "1.1.8"
 default = []
 # Compila SDL3 desde fuente y lo enlaza estáticamente (útil en Windows o sin SDL3 del sistema)
 static-sdl = ["sdl3/build-from-source-static"]
+
+[profile.dev.package."*"]
+opt-level = 3
 
 [profile.release]
 lto = "thin"

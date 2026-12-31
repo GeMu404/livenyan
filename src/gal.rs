@@ -4,17 +4,166 @@
 //! Filas de arriba a abajo (igual que pylivemaker).
 
 use crate::util::cp932;
+use std::collections::{HashMap, VecDeque};
 use std::io::Read;
+use std::sync::{Arc, Mutex};
 
-#[derive(Debug, Clone)]
+/// Frames compuestos que se retienen en RAM además del frame 0.
+const FRAME_WINDOW: usize = 3;
+
+#[derive(Clone)]
 pub struct Image {
     pub w: u32,
     pub h: u32,
     pub rgba: Vec<u8>,
-    /// Frames adicionales (1..) de una animación GAL, mismo tamaño que `rgba`.
-    pub frames: Vec<Vec<u8>>,
     /// Duración de cada frame (ms), incluido el 0; vacío = imagen estática.
     pub delays: Vec<u32>,
+    bank: Arc<FrameBank>,
+}
+
+struct FrameBank {
+    extra: usize,
+    inner: Mutex<BankInner>,
+}
+
+enum BankInner {
+    Packed(Vec<Vec<u8>>),
+    Live(LiveGal),
+}
+
+struct LiveGal {
+    info: Info,
+    frames: Vec<Frame>,
+    window: HashMap<usize, Vec<u8>>,
+    lru: VecDeque<usize>,
+}
+
+impl Image {
+    pub fn packed(w: u32, h: u32, rgba: Vec<u8>, frames: Vec<Vec<u8>>, delays: Vec<u32>) -> Self {
+        let extra = frames.len();
+        Self {
+            w,
+            h,
+            rgba,
+            delays,
+            bank: Arc::new(FrameBank {
+                extra,
+                inner: Mutex::new(BankInner::Packed(frames)),
+            }),
+        }
+    }
+
+    /// Frames adicionales (1..), sin contar `rgba`.
+    pub fn extra_len(&self) -> usize {
+        self.bank.extra
+    }
+
+    pub fn frame_count(&self) -> usize {
+        self.extra_len() + 1
+    }
+
+    pub fn resident_bytes(&self) -> usize {
+        let extra = match &*self.bank.inner.lock().unwrap() {
+            BankInner::Packed(frames) => frames.iter().map(Vec::len).sum(),
+            BankInner::Live(live) => live.window.values().map(Vec::len).sum(),
+        };
+        self.rgba.len().saturating_add(extra)
+    }
+
+    pub fn copy_frame(&self, frame: usize) -> Option<Vec<u8>> {
+        self.with_frame(frame, |pixels| pixels.to_vec())
+    }
+
+    pub fn with_frame<R>(&self, frame: usize, f: impl FnOnce(&[u8]) -> R) -> Option<R> {
+        if frame == 0 {
+            return Some(f(&self.rgba));
+        }
+        let extra = frame - 1;
+        if extra >= self.bank.extra {
+            return None;
+        }
+        let mut inner = self.bank.inner.lock().unwrap();
+        match &mut *inner {
+            BankInner::Packed(frames) => frames.get(extra).map(|pixels| f(pixels)),
+            BankInner::Live(live) => {
+                live_frame(live, &self.rgba, self.w, self.h, frame).map(|pixels| f(&pixels))
+            }
+        }
+    }
+
+    pub fn prefetch_frame(&self, frame: usize) {
+        let _ = self.with_frame(frame, |_| ());
+    }
+}
+
+impl std::fmt::Debug for Image {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Image")
+            .field("w", &self.w)
+            .field("h", &self.h)
+            .field("rgba", &self.rgba.len())
+            .field("frames", &self.extra_len())
+            .field("delays", &self.delays)
+            .finish()
+    }
+}
+
+fn live_frame(live: &mut LiveGal, rgba0: &[u8], w: u32, h: u32, frame: usize) -> Option<Vec<u8>> {
+    let extra = frame - 1;
+    if let Some(pixels) = live.window.get(&extra).cloned() {
+        touch_lru(&mut live.lru, extra);
+        return Some(pixels);
+    }
+    let expect = (w as usize).saturating_mul(h as usize).saturating_mul(4);
+    let mut previous = rgba0.to_vec();
+    let mut start = 1usize;
+    for candidate in (1..frame).rev() {
+        if let Some(pixels) = live.window.get(&(candidate - 1)) {
+            previous = pixels.clone();
+            start = candidate + 1;
+            break;
+        }
+    }
+    for index in start..=frame {
+        let unpack_started = std::time::Instant::now();
+        unpack_through(&live.info, &mut live.frames, index).ok()?;
+        let unpack_ms = unpack_started.elapsed().as_secs_f64() * 1000.0;
+        let parsed = live.frames.get(index)?;
+        let compose_started = std::time::Instant::now();
+        let (fw, fh, pixels) = compose(&live.info, parsed, Some(&previous)).ok()?;
+        let compose_ms = compose_started.elapsed().as_secs_f64() * 1000.0;
+        log::debug!(
+            "gal live frame={index} unpack_ms={unpack_ms:.1} compose_ms={compose_ms:.1} layers={}",
+            parsed.layers.len()
+        );
+        if fw != w || fh != h || pixels.len() != expect {
+            return None;
+        }
+        previous = pixels;
+        if index > 0 {
+            remember_frame(live, index - 1, previous.clone());
+        }
+    }
+    live.window.get(&extra).cloned()
+}
+
+fn remember_frame(live: &mut LiveGal, extra: usize, pixels: Vec<u8>) {
+    live.window.insert(extra, pixels);
+    touch_lru(&mut live.lru, extra);
+    while live.window.len() > FRAME_WINDOW {
+        let Some(old) = live.lru.pop_front() else {
+            break;
+        };
+        if live.lru.contains(&old) {
+            continue;
+        }
+        live.window.remove(&old);
+    }
+}
+
+fn touch_lru(lru: &mut VecDeque<usize>, extra: usize) {
+    lru.retain(|item| *item != extra);
+    lru.push_back(extra);
 }
 
 #[derive(Debug)]
@@ -89,6 +238,8 @@ struct Frame {
     bpp: u32,
     palette: Vec<[u8; 3]>,
     layers: Vec<(Layer, Vec<u8>, Option<Vec<u8>>)>, // (info, datos crudos, alfa cruda)
+    /// Payload comprimido; se desempaqueta al componer el frame.
+    packed: Vec<(Layer, Vec<u8>, Option<Vec<u8>>)>,
     /// Duración del frame (ms) si el formato la indica (atributo XML de GaleX).
     delay: Option<u32>,
     /// Gale binario: máscara (4 bytes) + 9 bytes sin documentar de la cabecera del frame
@@ -243,61 +394,20 @@ fn unpack_blocks_owned(
 
 type LayerData = (Layer, Vec<u8>, Option<Vec<u8>>);
 
-fn layer_payload(
-    r: &mut Rd,
-    info: &Info,
-    w: u32,
-    h: u32,
-    bpp: u32,
-    prev: &[Frame],
-    cur: &[LayerData],
-) -> R<Vec<u8>> {
-    let prev = Prev {
-        frames: prev,
-        alpha: false,
-        cur,
-    };
+fn layer_payload(r: &mut Rd, info: &Info) -> R<Vec<u8>> {
     let n = r.usize()?;
     if n == 0 {
         // Capa vacía (GaleX: capas sin contenido en este frame)
         return Ok(Vec::new());
     }
     if info.compression == Some(0) {
-        let packed = zlib_block(r, n)?;
-        return unpack_blocks_owned(packed, w, h, bpp, stride(w, bpp), info, prev);
-    }
-    let raw = r.take(n)?;
-    let st = stride(w, bpp);
-    match info.compression {
-        Some(2) => {
-            let img = image::load_from_memory_with_format(raw, image::ImageFormat::Jpeg)
-                .map_err(|e| GalError(format!("jpeg: {e}")))?
-                .to_rgb8();
-            // Salida en BGR 24bpp con stride alineado, como el resto de capas
-            let mut out = vec![0u8; stride(w, 24) * h as usize];
-            let s24 = stride(w, 24);
-            for (x, y, p) in img.enumerate_pixels() {
-                if x < w && y < h {
-                    let o = y as usize * s24 + x as usize * 3;
-                    out[o] = p[2];
-                    out[o + 1] = p[1];
-                    out[o + 2] = p[0];
-                }
-            }
-            Ok(out)
-        }
-        _ => unpack_blocks(raw, w, h, bpp, st, info, prev),
+        zlib_block(r, n)
+    } else {
+        Ok(r.take(n)?.to_vec())
     }
 }
 
-fn alpha_payload(
-    r: &mut Rd,
-    info: &Info,
-    w: u32,
-    h: u32,
-    prev: &[Frame],
-    cur: &[LayerData],
-) -> R<Option<Vec<u8>>> {
+fn alpha_payload(r: &mut Rd, info: &Info) -> R<Option<Vec<u8>>> {
     let n = r.usize()?;
     if n == 0 {
         return Ok(None);
@@ -308,8 +418,67 @@ fn alpha_payload(
     } else {
         r.take(n)?.to_vec()
     };
+    Ok(Some(packed))
+}
+
+fn unpack_color(
+    info: &Info,
+    w: u32,
+    h: u32,
+    bpp: u32,
+    packed: &[u8],
+    prev: &[Frame],
+    cur: &[LayerData],
+) -> R<Vec<u8>> {
+    if packed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let prev = Prev {
+        frames: prev,
+        alpha: false,
+        cur,
+    };
+    if info.compression == Some(2) {
+        let decode_started = std::time::Instant::now();
+        let img = image::load_from_memory_with_format(packed, image::ImageFormat::Jpeg)
+            .map_err(|e| GalError(format!("jpeg: {e}")))?
+            .to_rgb8();
+        let decode_ms = decode_started.elapsed().as_secs_f64() * 1000.0;
+        // Salida en BGR 24bpp con stride alineado, como el resto de capas
+        let convert_started = std::time::Instant::now();
+        let s24 = stride(w, 24);
+        let mut out = vec![0u8; s24 * h as usize];
+        let src_w = img.width().min(w) as usize;
+        let src_h = img.height().min(h) as usize;
+        let src = img.as_raw();
+        let src_stride = img.width() as usize * 3;
+        for y in 0..src_h {
+            let src_row = &src[y * src_stride..y * src_stride + src_w * 3];
+            let dst_row = &mut out[y * s24..y * s24 + src_w * 3];
+            for x in 0..src_w {
+                let s = x * 3;
+                dst_row[s] = src_row[s + 2];
+                dst_row[s + 1] = src_row[s + 1];
+                dst_row[s + 2] = src_row[s];
+            }
+        }
+        let convert_ms = convert_started.elapsed().as_secs_f64() * 1000.0;
+        log::debug!("gal jpeg {w}x{h} decode_ms={decode_ms:.1} convert_ms={convert_ms:.1}");
+        return Ok(out);
+    }
+    unpack_blocks(packed, w, h, bpp, stride(w, bpp), info, prev)
+}
+
+fn unpack_alpha(
+    info: &Info,
+    w: u32,
+    h: u32,
+    packed: &[u8],
+    prev: &[Frame],
+    cur: &[LayerData],
+) -> R<Vec<u8>> {
     let st = (w as usize + 3) & !3;
-    Ok(Some(unpack_blocks_owned(
+    unpack_blocks(
         packed,
         w,
         h,
@@ -321,7 +490,58 @@ fn alpha_payload(
             alpha: true,
             cur,
         },
-    )?))
+    )
+}
+
+fn unpack_frame(info: &Info, frames: &mut [Frame], index: usize) -> R<()> {
+    let packed = frames
+        .get(index)
+        .map(|frame| frame.packed.clone())
+        .ok_or_else(|| GalError("missing frame".into()))?;
+    if packed.is_empty() {
+        return Ok(());
+    }
+    let (w, h, bpp) = {
+        let frame = &frames[index];
+        (frame.w, frame.h, frame.bpp)
+    };
+    let mut layers = Vec::with_capacity(packed.len());
+    for (layer, color, alpha) in packed {
+        let (prev, _) = frames.split_at(index);
+        let color_started = std::time::Instant::now();
+        let data = unpack_color(info, w, h, bpp, &color, prev, &layers)?;
+        let color_ms = color_started.elapsed().as_secs_f64() * 1000.0;
+        let alpha_started = std::time::Instant::now();
+        let alpha = match alpha {
+            Some(packed) => Some(unpack_alpha(info, w, h, &packed, prev, &layers)?),
+            None => None,
+        };
+        let alpha_ms = alpha_started.elapsed().as_secs_f64() * 1000.0;
+        log::debug!(
+            "gal unpack frame={index} {w}x{h} bpp={bpp} comp={:?} block={}x{} color_ms={color_ms:.1} alpha_ms={alpha_ms:.1} alpha={} color_bytes={}",
+            info.compression,
+            info.block_w,
+            info.block_h,
+            alpha.is_some(),
+            color.len()
+        );
+        layers.push((layer, data, alpha));
+    }
+    frames[index].layers = layers;
+    Ok(())
+}
+
+fn unpack_through(info: &Info, frames: &mut [Frame], last: usize) -> R<()> {
+    if frames.is_empty() {
+        return Ok(());
+    }
+    let last = last.min(frames.len() - 1);
+    for index in 0..=last {
+        if frames[index].layers.is_empty() && !frames[index].packed.is_empty() {
+            unpack_frame(info, frames, index)?;
+        }
+    }
+    Ok(())
 }
 
 /// Bloque zlib de tamaño declarado `n`. Si ese tamaño no cuadra con el flujo (flujo
@@ -486,13 +706,14 @@ fn frame_header_ok(d: &[u8], p: usize, w0: u32, h0: u32) -> bool {
     let (Some(lc), Some(w), Some(h), Some(bpp)) = (rd(q), rd(q + 4), rd(q + 8), rd(q + 12)) else {
         return false;
     };
-    let sane =
-        |v: i32, v0: u32| v as u32 == v0 || (1..=(v0.max(1) as i32 * 4).max(64)).contains(&v);
-    (1..=64).contains(&lc) && sane(w, w0) && sane(h, h0) && [1, 4, 8, 16, 24, 32].contains(&bpp)
+    (1..=64).contains(&lc)
+        && w as u32 == w0
+        && h as u32 == h0
+        && [4, 8, 16, 24, 32].contains(&bpp)
 }
 
 /// Lee un frame Gale (cabecera + capas) en la posición actual.
-fn read_gale_frame(r: &mut Rd, info: &Info, ver: u32, prev: &[Frame]) -> R<Frame> {
+fn read_gale_frame(r: &mut Rd, info: &Info, ver: u32, _prev: &[Frame]) -> R<Frame> {
     let nl = r.usize()?;
     let _name = cp932(r.take(nl)?);
     let hdr_start = r.p;
@@ -533,8 +754,8 @@ fn read_gale_frame(r: &mut Rd, info: &Info, ver: u32, prev: &[Frame]) -> R<Frame
         if ver >= 107 {
             r.u8()?;
         }
-        let data = layer_payload(r, info, w, h, bpp, prev, &layers)?;
-        let a = alpha_payload(r, info, w, h, prev, &layers)?;
+        let data = layer_payload(r, info)?;
+        let a = alpha_payload(r, info)?;
         let a = if alpha_on { a } else { None };
         layers.push((
             Layer {
@@ -555,7 +776,8 @@ fn read_gale_frame(r: &mut Rd, info: &Info, ver: u32, prev: &[Frame]) -> R<Frame
         h,
         bpp,
         palette,
-        layers,
+        layers: Vec::new(),
+        packed: layers,
         delay: None,
         raw_hdr,
     })
@@ -705,10 +927,10 @@ fn parse_galex_all(d: &[u8], max: usize) -> R<(Info, Vec<Frame>)> {
                 alpha_on: geti(lt, "AlphaOn", 0) != 0,
                 trans: geti(lt, "TransColor", -1) as i32,
             };
-            let data = layer_payload(&mut r, &info, w, h, bpp, &frames, &layers)?;
+            let data = layer_payload(&mut r, &info)?;
             // GaleX siempre escribe el tamaño del payload alfa (0 si AlphaOn=0), igual
             // que Gale binario; omitirlo desalinea capas/frames siguientes.
-            let a = alpha_payload(&mut r, &info, w, h, &frames, &layers)?;
+            let a = alpha_payload(&mut r, &info)?;
             let a = if l.alpha_on { a } else { None };
             layers.push((l, data, a));
         }
@@ -726,7 +948,8 @@ fn parse_galex_all(d: &[u8], max: usize) -> R<(Info, Vec<Frame>)> {
             h,
             bpp,
             palette,
-            layers,
+            layers: Vec::new(),
+            packed: layers,
             delay: fdelay,
             raw_hdr: ftrans.to_le_bytes().to_vec(),
         });
@@ -751,17 +974,17 @@ pub fn quick_class(d: &[u8]) -> String {
                     }
                 }
                 if !opaque_black && !transparent {
-                    return if img.frames.is_empty() {
+                    return if img.extra_len() == 0 {
                         "ok".into()
                     } else {
-                        format!("ok ({} frames)", img.frames.len() + 1)
+                        format!("ok ({} frames)", img.frame_count())
                     };
                 }
             }
-            if !img.frames.is_empty() {
+            if img.extra_len() > 0 {
                 return format!(
                     "ok ({} frames, frame 0 {})",
-                    img.frames.len() + 1,
+                    img.frame_count(),
                     if transparent { "transparent" } else { "black" }
                 );
             }
@@ -1015,13 +1238,15 @@ pub fn stats(d: &[u8]) -> R<String> {
             parse_gale_all(d, m)
         }
     };
-    let (mut note, (info, frames)) = match all(64) {
+    let (mut note, (info, mut frames)) = match all(64) {
         Ok(v) => (String::new(), v),
         Err(e) => (
             format!("note: only frame 0 parsed; later frames failed: {e}\n"),
             all(1)?,
         ),
     };
+    let last = frames.len().saturating_sub(1);
+    unpack_through(&info, &mut frames, last)?;
     let comp = match info.compression {
         Some(0) => "0 (zlib)".to_string(),
         Some(2) => "2 (jpeg)".to_string(),
@@ -1157,42 +1382,73 @@ fn to_rgba_into(f: &Frame, data: &[u8], alpha: Option<&[u8]>, out: &mut [u8]) {
     let ast = (w + 3) & !3;
     let pal = |i: usize| f.palette.get(i).copied().unwrap_or([0, 0, 0]);
     for y in 0..h {
-        let row = &data[(y * st).min(data.len())..];
-        for x in 0..w {
-            let o = (y * w + x) * 4;
-            let (r, g, b, a) = match f.bpp {
-                32 => row
-                    .get(x * 4..x * 4 + 4)
-                    .map(|p| (p[2], p[1], p[0], p[3]))
-                    .unwrap_or_default(),
-                24 => row
-                    .get(x * 3..x * 3 + 3)
-                    .map(|p| (p[2], p[1], p[0], 255))
-                    .unwrap_or_default(),
-                16 => row
-                    .get(x * 2..x * 2 + 2)
-                    .map(|p| {
-                        let v = u16::from_le_bytes([p[0], p[1]]);
-                        let c = |s: u16| (((v >> s) & 31) as u32 * 255 / 31) as u8;
-                        (c(10), c(5), c(0), 255)
-                    })
-                    .unwrap_or_default(),
-                8 => {
-                    let c = pal(*row.get(x).unwrap_or(&0) as usize);
-                    (c[0], c[1], c[2], 255)
+        let row = data.get(y * st..).unwrap_or(&[]);
+        let dst = &mut out[y * w * 4..(y + 1) * w * 4];
+        match f.bpp {
+            24 if row.len() >= w * 3 => {
+                for x in 0..w {
+                    let s = x * 3;
+                    let o = x * 4;
+                    dst[o] = row[s + 2];
+                    dst[o + 1] = row[s + 1];
+                    dst[o + 2] = row[s];
+                    dst[o + 3] = match alpha {
+                        Some(al) => *al.get(y * ast + x).unwrap_or(&255),
+                        None => 255,
+                    };
                 }
-                _ => {
-                    let b = *row.get(x / 2).unwrap_or(&0);
-                    let i = if x % 2 == 0 { b >> 4 } else { b & 15 };
-                    let c = pal(i as usize);
-                    (c[0], c[1], c[2], 255)
+            }
+            32 if row.len() >= w * 4 => {
+                for x in 0..w {
+                    let s = x * 4;
+                    let o = x * 4;
+                    dst[o] = row[s + 2];
+                    dst[o + 1] = row[s + 1];
+                    dst[o + 2] = row[s];
+                    dst[o + 3] = match alpha {
+                        Some(al) => *al.get(y * ast + x).unwrap_or(&255),
+                        None => row[s + 3],
+                    };
                 }
-            };
-            let a = match alpha {
-                Some(al) => *al.get(y * ast + x).unwrap_or(&255),
-                None => a,
-            };
-            out[o..o + 4].copy_from_slice(&[r, g, b, a]);
+            }
+            _ => {
+                for x in 0..w {
+                    let o = x * 4;
+                    let (r, g, b, a) = match f.bpp {
+                        32 => row
+                            .get(x * 4..x * 4 + 4)
+                            .map(|p| (p[2], p[1], p[0], p[3]))
+                            .unwrap_or_default(),
+                        24 => row
+                            .get(x * 3..x * 3 + 3)
+                            .map(|p| (p[2], p[1], p[0], 255))
+                            .unwrap_or_default(),
+                        16 => row
+                            .get(x * 2..x * 2 + 2)
+                            .map(|p| {
+                                let v = u16::from_le_bytes([p[0], p[1]]);
+                                let c = |s: u16| (((v >> s) & 31) as u32 * 255 / 31) as u8;
+                                (c(10), c(5), c(0), 255)
+                            })
+                            .unwrap_or_default(),
+                        8 => {
+                            let c = pal(*row.get(x).unwrap_or(&0) as usize);
+                            (c[0], c[1], c[2], 255)
+                        }
+                        _ => {
+                            let b = *row.get(x / 2).unwrap_or(&0);
+                            let i = if x % 2 == 0 { b >> 4 } else { b & 15 };
+                            let c = pal(i as usize);
+                            (c[0], c[1], c[2], 255)
+                        }
+                    };
+                    let a = match alpha {
+                        Some(al) => *al.get(y * ast + x).unwrap_or(&255),
+                        None => a,
+                    };
+                    dst[o..o + 4].copy_from_slice(&[r, g, b, a]);
+                }
+            }
         }
     }
 }
@@ -1309,6 +1565,16 @@ fn compose(info: &Info, frame: &Frame, previous: Option<&[u8]>) -> R<(u32, u32, 
                 let dpos = ((cy as u32 * cw + cx as u32) * 4) as usize;
                 let (r, g, b, alpha) = layer_pixel(frame, source_row, alpha_row, x as usize, key);
                 let sa = alpha as u32 * la / 255;
+                if sa == 0 {
+                    continue;
+                }
+                if sa == 255 {
+                    canvas[dpos] = r;
+                    canvas[dpos + 1] = g;
+                    canvas[dpos + 2] = b;
+                    canvas[dpos + 3] = 255;
+                    continue;
+                }
                 let da = canvas[dpos + 3] as u32;
                 let oa = sa + da * (255 - sa) / 255;
                 for (c, sc) in [r, g, b].into_iter().enumerate() {
@@ -1329,6 +1595,97 @@ pub const DEFAULT_FRAME_MS: u32 = 100;
 
 /// Decodifica un GAL/GaleX: todos los frames (animación) con sus capas compuestas.
 pub fn decode(d: &[u8]) -> R<Image> {
+    let (info, mut frames) = parse_animation(d)?;
+    let last = frames.len().saturating_sub(1);
+    unpack_through(&info, &mut frames, last)?;
+    let delays_src = frame_delays(&frames);
+    let mut frames = frames.into_iter();
+    let first = frames.next().ok_or_else(|| GalError("no frames".into()))?;
+    let (w, h, rgba) = compose(&info, &first, None)?;
+    drop(first);
+    let mut extra = vec![];
+    let mut delays = vec![];
+    if let Some(first_extra) = frames.next() {
+        delays.push(delays_src[0]);
+        for (offset, f) in std::iter::once(first_extra).chain(frames).enumerate() {
+            let previous = extra.last().map(Vec::as_slice).unwrap_or(&rgba);
+            match compose(&info, &f, Some(previous)) {
+                Ok((fw, fh, px)) if fw == w && fh == h => {
+                    extra.push(px);
+                    delays.push(delays_src[offset + 1]);
+                }
+                _ => break,
+            }
+        }
+        if extra.is_empty() {
+            delays.clear();
+        }
+    }
+    Ok(Image::packed(w, h, rgba, extra, delays))
+}
+
+/// Parsea la animación y compone solo el frame 0. El resto se arma al pedirlo.
+pub fn decode_runtime(d: &[u8]) -> R<Image> {
+    if !d.starts_with(b"Gale") {
+        return decode_any(d);
+    }
+    let (info, mut frames) = parse_animation(d)?;
+    unpack_through(&info, &mut frames, 0)?;
+    let first = frames.first().ok_or_else(|| GalError("no frames".into()))?;
+    let (w, h, rgba) = compose(&info, first, None)?;
+    let extra = frames.len().saturating_sub(1);
+    let delays = if extra == 0 {
+        Vec::new()
+    } else {
+        frame_delays(&frames)
+    };
+    Ok(Image {
+        w,
+        h,
+        rgba,
+        delays,
+        bank: Arc::new(FrameBank {
+            extra,
+            inner: Mutex::new(BankInner::Live(LiveGal {
+                info,
+                frames,
+                window: HashMap::new(),
+                lru: VecDeque::new(),
+            })),
+        }),
+    })
+}
+
+/// Reproductor secuencial: parsea una vez y compone el frame pedido.
+pub struct GalPlayer {
+    image: Image,
+}
+
+impl GalPlayer {
+    pub fn open(d: &[u8]) -> R<Self> {
+        Ok(Self {
+            image: decode_runtime(d)?,
+        })
+    }
+
+    pub fn size(&self) -> (u32, u32) {
+        (self.image.w, self.image.h)
+    }
+
+    pub fn delays(&self) -> &[u32] {
+        &self.image.delays
+    }
+
+    pub fn frame_count(&self) -> usize {
+        self.image.frame_count()
+    }
+
+    pub fn frame(&self, index: usize) -> Option<Vec<u8>> {
+        self.image.copy_frame(index)
+    }
+}
+
+fn parse_animation(d: &[u8]) -> R<(Info, Vec<Frame>)> {
     if !d.starts_with(b"Gale") {
         return err("not a GAL file");
     }
@@ -1340,53 +1697,30 @@ pub fn decode(d: &[u8]) -> R<Image> {
             parse_gale_all(d, m)
         }
     };
-    let (info, frames) = match all(1024) {
-        Ok(v) => v,
+    match all(1024) {
+        Ok(v) => Ok(v),
         Err(e) => {
             log::debug!("GAL: later frames unreadable ({e}); using frame 0 only");
-            all(1)?
+            all(1)
         }
-    };
-    // Gale binario: los bytes 4..8 de la cabecera de frame (tras la máscara) son la duración
-    // del frame en ms (**experimento**, H23).
-    let delay_of = |f: &Frame| {
-        f.delay.or_else(|| {
+    }
+}
+
+fn frame_delays(frames: &[Frame]) -> Vec<u32> {
+    frames.iter().map(frame_delay).collect()
+}
+
+/// Gale binario: los bytes 4..8 de la cabecera de frame (tras la máscara) son la duración
+/// del frame en ms (**experimento**, H23).
+fn frame_delay(f: &Frame) -> u32 {
+    f.delay
+        .or_else(|| {
             f.raw_hdr
                 .get(4..8)
                 .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
                 .filter(|d| (1..=600_000).contains(d))
         })
-    };
-    let mut frames = frames.into_iter();
-    let first = frames.next().ok_or_else(|| GalError("no frames".into()))?;
-    let first_delay = delay_of(&first).unwrap_or(DEFAULT_FRAME_MS);
-    let (w, h, rgba) = compose(&info, &first, None)?;
-    drop(first);
-    let mut extra = vec![];
-    let mut delays = vec![];
-    if let Some(first_extra) = frames.next() {
-        delays.push(first_delay);
-        for f in std::iter::once(first_extra).chain(frames) {
-            let previous = extra.last().map(Vec::as_slice).unwrap_or(&rgba);
-            match compose(&info, &f, Some(previous)) {
-                Ok((fw, fh, px)) if fw == w && fh == h => {
-                    extra.push(px);
-                    delays.push(delay_of(&f).unwrap_or(DEFAULT_FRAME_MS));
-                }
-                _ => break,
-            }
-        }
-        if extra.is_empty() {
-            delays.clear();
-        }
-    }
-    Ok(Image {
-        w,
-        h,
-        rgba,
-        frames: extra,
-        delays,
-    })
+        .unwrap_or(DEFAULT_FRAME_MS)
 }
 
 /// Codifica RGBA8 → GaleX200 24bpp zlib (CompType 0), legible por [`decode`].
@@ -1473,13 +1807,19 @@ pub fn decode_any(d: &[u8]) -> R<Image> {
     let img = image::load_from_memory(d)
         .map_err(|e| GalError(format!("image: {e}")))?
         .to_rgba8();
-    Ok(Image {
-        w: img.width(),
-        h: img.height(),
-        rgba: img.into_raw(),
-        frames: vec![],
-        delays: vec![],
-    })
+    Ok(Image::packed(
+        img.width(),
+        img.height(),
+        img.into_raw(),
+        vec![],
+        vec![],
+    ))
+}
+
+/// Duraciones de frame sin componer píxeles.
+pub fn peek_delays(d: &[u8]) -> Option<Vec<u32>> {
+    let (_, frames) = parse_animation(d).ok()?;
+    Some(frame_delays(&frames))
 }
 
 /// Lee solo la cabecera para obtener (ancho, alto). `prefix` puede estar truncado.
@@ -1560,6 +1900,7 @@ mod tests {
             bpp: 24,
             palette: vec![],
             layers: vec![(layer, vec![], None)],
+            packed: vec![],
             delay: None,
             raw_hdr: vec![],
         };
@@ -1592,6 +1933,7 @@ mod tests {
                     Some(vec![128, 0, 0, 0]),
                 ),
             ],
+            packed: vec![],
             delay: None,
             raw_hdr: vec![],
         };
@@ -1624,6 +1966,7 @@ mod tests {
                 (layer.clone(), vec![0, 0, 0, 0], None),
                 (layer, vec![1, 0, 0, 0], None),
             ],
+            packed: vec![],
             delay: None,
             raw_hdr: vec![],
         };
@@ -1659,8 +2002,8 @@ mod tests {
         data.extend(0u32.to_le_bytes()); // alpha frame 1
 
         let image = decode(&data).unwrap();
-        assert_eq!(image.frames.len(), 1);
-        assert_eq!(image.frames[0], image.rgba);
+        assert_eq!(image.extra_len(), 1);
+        assert_eq!(image.copy_frame(1).as_deref(), Some(image.rgba.as_slice()));
         assert_eq!(image.delays, [67, 67]);
     }
 
@@ -1745,9 +2088,9 @@ mod tests {
         d.extend(frame([0, 255, 0], "Frame2"));
         let img = decode(&d).unwrap();
         assert_eq!(&img.rgba[0..4], &[0, 0, 0, 255]);
-        assert_eq!(img.frames.len(), 2);
-        assert_eq!(&img.frames[0][0..4], &[255, 0, 0, 255]);
-        assert_eq!(&img.frames[1][0..4], &[0, 255, 0, 255]);
+        assert_eq!(img.extra_len(), 2);
+        assert_eq!(&img.copy_frame(1).unwrap()[0..4], &[255, 0, 0, 255]);
+        assert_eq!(&img.copy_frame(2).unwrap()[0..4], &[0, 255, 0, 255]);
         assert_eq!(img.delays, vec![DEFAULT_FRAME_MS; 3]);
         assert!(stats(&d).unwrap().contains("frames 3 (parsed 3)"));
     }
@@ -1805,10 +2148,11 @@ mod tests {
         ));
         d.extend(frame([(0, 0), (-1, 0)], &[[255, 0, 0]], "F1", true));
         let img = decode(&d).unwrap();
-        assert_eq!(img.frames.len(), 1);
+        assert_eq!(img.extra_len(), 1);
         // Bloque izquierdo copiado del frame 0 (rojo), derecho nuevo (azul)
-        assert_eq!(&img.frames[0][0..4], &[255, 0, 0, 255]);
-        assert_eq!(&img.frames[0][8 * 4..8 * 4 + 4], &[0, 0, 255, 255]);
+        let frame1 = img.copy_frame(1).unwrap();
+        assert_eq!(&frame1[0..4], &[255, 0, 0, 255]);
+        assert_eq!(&frame1[8 * 4..8 * 4 + 4], &[0, 0, 255, 255]);
         assert!(dump(&d).contains("(MISMATCH)"));
     }
 
@@ -1871,14 +2215,32 @@ mod tests {
 
         let img = decode(&d).unwrap();
         assert_eq!(
-            img.frames.len(),
+            img.extra_len(),
             1,
             "second frame must parse via cross-frame blocks"
         );
         assert_eq!(img.delays, [33, 33]);
         assert_eq!(&img.rgba[..4], &[255, 255, 255, 255]);
-        assert_eq!(&img.frames[0][..4], &[255, 255, 255, 255]);
+        assert_eq!(&img.copy_frame(1).unwrap()[..4], &[255, 255, 255, 255]);
         assert!(stats(&d).unwrap().contains("frames 2 (parsed 2)"));
+    }
+
+    #[test]
+    fn runtime_decode_keeps_a_short_frame_window() {
+        let frames: Vec<Vec<u8>> = (0..6)
+            .map(|i| vec![i as u8, 10, 20, 255, i as u8, 10, 20, 255])
+            .collect();
+        let raw = encode_galex_anim(2, 1, &frames, &[30, 30, 30, 30, 30, 30]).unwrap();
+        let image = decode_runtime(&raw).unwrap();
+        assert_eq!(image.frame_count(), 6);
+        assert_eq!(image.rgba, frames[0]);
+        for (index, frame) in frames.iter().enumerate() {
+            assert_eq!(image.copy_frame(index).as_ref(), Some(frame));
+        }
+        let packed = decode(&raw).unwrap();
+        assert!(image.resident_bytes() < packed.resident_bytes());
+        assert!(image.resident_bytes() <= frames[0].len() * (1 + FRAME_WINDOW));
+        assert_eq!(peek_delays(&raw).as_deref(), Some(image.delays.as_slice()));
     }
 
     #[test]

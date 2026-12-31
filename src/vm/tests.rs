@@ -217,6 +217,30 @@ fn wipe_flash_peaks_mid_for_white_black() {
     let flash = wipe::WipeFlash::flash(0.0, 1000.0);
     assert_eq!(flash.rgba(0.0).map(|c| c.3), Some(255));
     assert!(flash.rgba(500.0).map(|c| c.3).unwrap() < 255);
+    assert!(!f.covers_swap(499.0));
+    assert!(f.covers_swap(500.0));
+    assert!(flash.covers_swap(0.0));
+}
+
+#[test]
+fn black_flip_swaps_surfaces_when_the_fade_in_starts() {
+    let mut vm = fixture_vm();
+    vm.now = 0.0;
+    vm.scene.create("title", Kind::Image, HashMap::new());
+    let mut gallery = HashMap::new();
+    gallery.insert(Prop::PARENT, Value::Str(BACKSURFACE.into()));
+    vm.scene.create("gallery", Kind::Image, gallery);
+    vm.step_flip(&flip_command(1, 1000, true, 13, &[]));
+    assert!(vm.scene.names().iter().any(|name| name == "title"));
+    assert!(!vm.scene.names().iter().any(|name| name == "gallery"));
+
+    vm.update(499.0, 1_000);
+    assert!(vm.scene.names().iter().any(|name| name == "title"));
+    assert!(!vm.scene.names().iter().any(|name| name == "gallery"));
+
+    vm.update(500.0, 1_000);
+    assert!(vm.scene.get("title").is_none());
+    assert!(vm.scene.names().iter().any(|name| name == "gallery"));
 }
 
 fn literal(value: Param) -> LiveParser {
@@ -3086,5 +3110,43 @@ fn options_menu_click_opens_the_speed_slider() {
         speed,
         "onselect={onselect:?} scrap={scrap} left={left} top={top} opened={opened:?} queued={queued:?} bg={bg} ignore={ignore} state={:?}",
         vm.state
+    );
+}
+
+#[test]
+fn gal_image_index_advances_with_present_clock() {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/evt10");
+    let data = GameData::open(&path).unwrap();
+    let assets = Arc::new(Assets::new(data, 2, 64));
+    let mut vm = Vm::new(
+        assets,
+        "ゲームメイン.lsb",
+        Options {
+            screen: (800, 600),
+            cinema_ms: 0.0,
+            text_cps: 0.0,
+            lookahead: 0,
+            trace: false,
+            trace_conds: false,
+            pick: None,
+            show_text: false,
+        },
+    )
+    .unwrap();
+    vm.update(0.0, 20_000);
+    let first = vm
+        .scene
+        .get("logo")
+        .map(|object| (object.display_frame(), object.anim.is_some()))
+        .unwrap();
+    assert_eq!(first, (0, true), "ImgNew should arm the GAL clock");
+    vm.update(80.0, 20_000);
+    let mid = vm.scene.get("logo").unwrap().display_frame();
+    vm.update(320.0, 20_000);
+    let late = vm.scene.get("logo").unwrap().display_frame();
+    assert!(
+        mid > 0 || late > 0,
+        "INDEX stayed 0 after 320 ms: mid={mid} late={late} anim={:?}",
+        vm.scene.get("logo").map(|object| object.anim.clone())
     );
 }

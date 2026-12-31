@@ -93,20 +93,13 @@ El audio del WMV no se reproduce.
 Los archivos de video se leen al iniciar cada reproducción y no se retienen
 en la caché CPU de assets.
 
-Las texturas SDL de imágenes comparten una caché GPU LRU.
-Los cuadros GAL animados actualizan texturas reutilizables por objeto
-(dos slots cuando hay fundido), en vez de crear y destruir una textura
-SDL por cuadro. El presupuesto LRU de texturas no es un límite global de RAM.
-Las decodificaciones de imágenes se ejecutan de a una para no superponer
-sus buffers temporales; scripts y audio siguen en el pool de workers.
-La caché CPU aplica LRU también a scripts parseados.
-Al cambiar de escena se sueltan recursos recientes.
-Una textura ya usada en el frame no se echa mientras se dibuja.
-Si la escena pasa el presupuesto, la caché puede pasarse un rato
-para no hacer desaparecer lo visible.
-Cada cinco segundos, con `LIVENYAN_LOG=info`, sale una estimación
-de uso por categoría (GAL/imágenes, vídeo, UI, destino de escena).
-Es tamaño RGBA estimado, no una lectura del driver.
+El present recibe un cuadro de quads. Cada textura se sube una vez;
+el hilo de present no decodifica ni lee un banco RGBA en disco.
+Las imágenes se decodifican en workers. Un GAL animado reescribe el
+slot con el frame pedido y retiene el siguiente en RAM.
+La caché CPU aplica LRU a scripts parseados.
+Cada cinco segundos, con `LIVENYAN_LOG=info`, sale el uso CPU/GPU
+del almacén de present.
 
 Otras opciones: `--res 1024x768`, `--font RUTA`, `--entry NOMBRE`,
 `--threads N`, `--fullscreen`, `--mute`, `--config RUTA`, `--renderer DRIVER`.

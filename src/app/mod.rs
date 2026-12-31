@@ -35,18 +35,26 @@ use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::Instant;
 
+mod adapter;
+mod backend;
 mod input;
 mod menu;
 mod present;
 mod scene;
 mod toolbar;
+use adapter::{Adapter, overlay_host_chrome};
+use backend::Backend;
 use input::*;
 use menu::*;
 use present::*;
 use scene::*;
 use toolbar::*;
 
-const IMAGE_TEXTURE_CACHE_LIMIT_BYTES: usize = 128 * 1024 * 1024;
+const IMAGE_TEXTURE_CACHE_LIMIT_BYTES: usize = if cfg!(target_os = "vita") {
+    64 * 1024 * 1024
+} else {
+    128 * 1024 * 1024
+};
 
 struct Gfx {
     images: HashMap<String, (Texture, u32, u32)>,
@@ -92,34 +100,6 @@ struct MenuCache {
     rows: Vec<FRect>,
 }
 
-fn upload(
-    tc: &TextureCreator<WindowContext>,
-    w: u32,
-    h: u32,
-    rgba: &[u8],
-    filter: ScaleMode,
-) -> Option<Texture> {
-    upload_with_error(tc, w, h, rgba, filter).ok()
-}
-
-fn upload_with_error(
-    tc: &TextureCreator<WindowContext>,
-    w: u32,
-    h: u32,
-    rgba: &[u8],
-    filter: ScaleMode,
-) -> Result<Texture, String> {
-    let mut t = tc
-        .create_texture_static(PixelFormat::RGBA32, w, h)
-        .map_err(|error| format!("cannot create {w}x{h} texture: {error}"))?;
-    t.update(None, rgba, (w * 4) as usize)
-        .map_err(|error| format!("cannot upload {w}x{h} RGBA pixels: {error}"))?;
-    t.set_blend_mode(BlendMode::Blend);
-    t.set_scale_mode(filter);
-    Ok(t)
-}
-
-/// Estado de dibujo de un objeto (para el registro de depuración).
 struct Drawn {
     name: String,
     z: usize,
@@ -214,44 +194,17 @@ pub fn run(
             );
         }
     }
-    let mut canvas: Canvas<Window> = window.into_canvas();
-    // SAFETY: el renderer de `canvas` está vivo; SDL devuelve una cadena estática terminada
-    // En NUL (o NULL, que se comprueba) y se copia antes de salir.
-    let rname = unsafe {
-        let p = sdl3::sys::render::SDL_GetRendererName(canvas.raw());
-        if p.is_null() {
-            "?".to_string()
-        } else {
-            std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned()
-        }
-    };
+    let mut backend = Backend::open(window)?;
     log::info!(
-        "render driver: {rname} (requested {:?})",
-        if cfg.window.renderer.is_empty() {
-            "auto"
+        "present backend: {}",
+        if cfg!(target_os = "vita") {
+            "SDL Renderer"
         } else {
-            cfg.window.renderer.as_str()
+            "SDL GPU / Renderer"
         }
     );
-    canvas
-        .set_logical_size(
-            lw,
-            lh,
-            sdl3::sys::render::SDL_LOGICAL_PRESENTATION_LETTERBOX,
-        )
-        .map_err(|e| e.to_string())?;
-    // SAFETY: canvas.raw() es el renderer vivo de `canvas`; no se retiene el puntero.
-    let mut vsync_active = unsafe {
-        sdl3::sys::render::SDL_SetRenderVSync(
-            canvas.raw(),
-            if cfg.window.vsync || interpolation_mode != InterpolationMode::Off {
-                1
-            } else {
-                0
-            },
-        )
-    };
-    let refresh_rate = canvas
+    let mut vsync_active = cfg.window.vsync || interpolation_mode != InterpolationMode::Off;
+    let refresh_rate = backend
         .window()
         .get_display()
         .ok()
@@ -261,23 +214,12 @@ pub fn run(
         .unwrap_or(60.0)
         .clamp(30.0, 360.0);
     let frame_period = std::time::Duration::from_secs_f64(1.0 / f64::from(refresh_rate));
-    if (cfg.window.vsync || interpolation_mode != InterpolationMode::Off) && !vsync_active {
-        log::warn!(
-            "renderer could not enable VSync; pacing fallback to detected display rate {refresh_rate:.2} Hz"
-        );
-    }
     let requested_vsync = cfg.window.vsync || interpolation_mode != InterpolationMode::Off;
     let mut frame_pacer = requested_vsync && !vsync_active;
     log::info!("display refresh rate: {refresh_rate:.2} Hz");
     let mut frame_deadline = Instant::now();
-    let tc = canvas.texture_creator();
-    let mut scene_frame = tc
-        .create_texture_target(PixelFormat::RGBA32, lw, lh)
-        .map_err(|e| format!("cannot create persistent scene frame: {e}"))?;
-    scene_frame.set_blend_mode(BlendMode::None);
     let mut scene_frame_ready = false;
     let mut present_scale = present_scale_boot;
-    apply_present_scale_hint(&canvas, present_scale);
     if native_present {
         log::info!(
             "present native {lw}x{lh}: 1:1 for external upscalers (Lossless Scaling / Magpie / Gamescope)"
@@ -288,16 +230,15 @@ pub fn run(
     } else {
         ScaleMode::Linear
     };
-    scene_frame.set_scale_mode(if present_scale.present_nearest() {
-        ScaleMode::Nearest
-    } else {
-        ScaleMode::Linear
-    });
+    let mut adapter = Adapter::new();
+    let mut last_frame = crate::present::Frame::new((lw, lh));
 
     // Primer frame cuanto antes
-    canvas.set_draw_color(Color::RGB(0, 0, 0));
-    canvas.clear();
-    canvas.present();
+    adapter
+        .store
+        .prepare_rgba("solid", 1, 1, vec![255, 255, 255, 255]);
+    let _ = backend.pump(&adapter.store);
+    let _ = backend.submit(&adapter.store, &last_frame);
     log::info!(
         "first frame after {:.1} ms",
         t0.elapsed().as_secs_f64() * 1000.0
@@ -346,24 +287,6 @@ pub fn run(
     let text_input = video.text_input();
     let mut text_input_active = false;
     let mut pump = sdl.event_pump().map_err(|e| e.to_string())?;
-    let mut gfx = Gfx {
-        images: HashMap::new(),
-        image_texture_cache: HashMap::new(),
-        image_texture_cache_clock: 0,
-        image_texture_used_this_frame: HashSet::new(),
-        animation_texture_frames: HashMap::new(),
-        video_textures: HashMap::new(),
-        video_previous_textures: HashMap::new(),
-        texts: HashMap::new(),
-        debug_labels: HashMap::new(),
-        menu_animation_starts: HashMap::new(),
-        menu_fonts: HashMap::new(),
-        pixel_fonts: vm.pixel_fonts(),
-        toolbar_texts: HashMap::new(),
-        crossfade_safety: HashMap::new(),
-        animation_delays: HashMap::new(),
-        menu: None,
-    };
     let start = Instant::now();
     let mut menu_sel = 0usize;
     let mut active_menu: Option<String> = None;
@@ -373,8 +296,13 @@ pub fn run(
     let mut last_dbg = -1000.0f64;
     let mut options_open = false;
     let mut toolbar_open = false;
-    let mut language_picker_open = !languages.is_empty() && snapshot.is_none();
+    let mut language_picker_open =
+        !cfg!(target_os = "vita") && !languages.is_empty() && snapshot.is_none();
     let mut language_selection = default_language_selection(languages.len());
+    #[cfg(target_os = "vita")]
+    if snapshot.is_none() && !languages.is_empty() {
+        apply_language_selection(&mut vm, &languages, language_selection);
+    }
     let mut export_status: Option<String> = None;
     let mut fps_meter_enabled = cfg.window.fps_meter;
     let mut fps_epoch = Instant::now();
@@ -428,7 +356,7 @@ pub fn run(
         }
         let mut mouse_moved_this_frame = false;
         for ev in pump.poll_iter() {
-            let ev = ev.get_converted_coords(&canvas).unwrap_or(ev);
+            let ev = convert_mouse(ev, backend.window(), (lw, lh));
             log::trace!("{ev:?}");
             match ev {
                 Event::Quit { .. } => break 'main,
@@ -438,7 +366,7 @@ pub fn run(
                 } => {
                     if present_scale.external_upscale() {
                         // Mantener 1:1: si el SO/compositor cambia el tamaño, volver al lógico.
-                        let _ = canvas.window_mut().set_size(lw, lh);
+                        let _ = backend.window_mut().set_size(lw, lh);
                     }
                     // Con letterbox SDL, el resto se recalcula solo.
                 }
@@ -530,7 +458,7 @@ pub fn run(
                     };
                     match act {
                         Some(Action::Fullscreen) if !repeat => {
-                            let w = canvas.window_mut();
+                            let w = backend.window_mut();
                             let fs =
                                 !matches!(w.fullscreen_state(), sdl3::video::FullscreenType::Off);
                             let _ = w.set_fullscreen(!fs);
@@ -610,7 +538,7 @@ pub fn run(
                         match action {
                             ToolbarAction::Quit => break 'main,
                             ToolbarAction::Fullscreen => {
-                                let window = canvas.window_mut();
+                                let window = backend.window_mut();
                                 let fullscreen = !matches!(
                                     window.fullscreen_state(),
                                     sdl3::video::FullscreenType::Off
@@ -636,7 +564,7 @@ pub fn run(
                                         sdl3::dialog::show_open_folder_dialog(
                                             Some(directory),
                                             false,
-                                            canvas.window(),
+                                            backend.window(),
                                             Box::new(move |result, _| match result {
                                                 Ok(mut paths) => {
                                                     if let Some(path) = paths.pop() {
@@ -670,16 +598,10 @@ pub fn run(
                                 } else {
                                     ScaleMode::Linear
                                 };
-                                scene_frame.set_scale_mode(if present_scale.present_nearest() {
-                                    ScaleMode::Nearest
-                                } else {
-                                    ScaleMode::Linear
-                                });
-                                apply_cached_texture_scale_modes(&mut gfx, filter);
-                                apply_present_scale_hint(&canvas, present_scale);
+                                let _ = filter;
                                 if present_scale.external_upscale() {
-                                    let _ = canvas.window_mut().set_fullscreen(false);
-                                    let _ = canvas.window_mut().set_size(lw, lh);
+                                    let _ = backend.window_mut().set_fullscreen(false);
+                                    let _ = backend.window_mut().set_size(lw, lh);
                                     // set_resizable: si la API falla, el snap en Resized basta.
                                     log::info!(
                                         "present native {lw}x{lh}: external upscaler owns scaling"
@@ -705,14 +627,8 @@ pub fn run(
                                 }
                                 let requested_vsync = cfg.window.vsync
                                     || interpolation_mode != InterpolationMode::Off;
-                                // SAFETY: igual que el SDL_SetRenderVSync inicial.
-                                vsync_active = unsafe {
-                                    sdl3::sys::render::SDL_SetRenderVSync(
-                                        canvas.raw(),
-                                        if requested_vsync { 1 } else { 0 },
-                                    )
-                                };
-                                frame_pacer = requested_vsync && !vsync_active;
+                                vsync_active = requested_vsync;
+                                frame_pacer = false;
                                 frame_deadline = Instant::now();
                                 if requested_vsync && !vsync_active {
                                     log::warn!(
@@ -730,16 +646,7 @@ pub fn run(
                         toolbar_open = false;
                         vm.set_mouse_button(false, true);
                         if let Some((name, choices)) = vm.modal_menu() {
-                            if let Some(i) = menu_hit_cached(
-                                &gfx,
-                                &name,
-                                &choices,
-                                lw,
-                                lh,
-                                x,
-                                y,
-                                vm.scene.get(&name),
-                            ) {
+                            if let Some(i) = menu_hit(&choices, vm.scene.get(&name), lw, lh, x, y) {
                                 vm.choose_at(i, x as f64, y as f64);
                             } else {
                                 vm.log_menu_miss(x as f64, y as f64);
@@ -787,17 +694,8 @@ pub fn run(
                     if y != 0.0 {
                         let menu_context = vm.modal_menu();
                         if let Some((name, choices)) = menu_context
-                            && menu_hit_cached(
-                                &gfx,
-                                &name,
-                                &choices,
-                                lw,
-                                lh,
-                                mouse.0,
-                                mouse.1,
-                                vm.scene.get(&name),
-                            )
-                            .is_some()
+                            && menu_hit(&choices, vm.scene.get(&name), lw, lh, mouse.0, mouse.1)
+                                .is_some()
                         {
                             scroll_menu(
                                 &mut vm,
@@ -834,16 +732,7 @@ pub fn run(
             }
             menu_sel = menu_sel.min(choices.len().saturating_sub(1));
             if mouse_moved_this_frame
-                && let Some(i) = menu_hit_cached(
-                    &gfx,
-                    name,
-                    choices,
-                    lw,
-                    lh,
-                    mouse.0,
-                    mouse.1,
-                    vm.scene.get(name),
-                )
+                && let Some(i) = menu_hit(choices, vm.scene.get(name), lw, lh, mouse.0, mouse.1)
             {
                 menu_sel = i;
             }
@@ -904,9 +793,9 @@ pub fn run(
         let wants_text_input = vm.active_edit_name().is_some();
         if wants_text_input != text_input_active {
             if wants_text_input {
-                text_input.start(canvas.window());
+                text_input.start(backend.window());
             } else {
-                text_input.stop(canvas.window());
+                text_input.stop(backend.window());
             }
             text_input_active = wants_text_input;
         }
@@ -952,250 +841,127 @@ pub fn run(
         let mut ordered_objects: Vec<Obj> = vm.scene.draw_order().into_iter().cloned().collect();
         vm.append_wipe_incoming(&mut ordered_objects);
         let savescreen_req = vm.take_pending_savescreen();
-        let output_pixels = canvas.window().size_in_pixels();
+        let output_pixels = backend.window().size_in_pixels();
         let target = scene_target_size(present_scale.external_upscale(), output_pixels, (lw, lh));
-        if scene_frame.query().width != target.0 || scene_frame.query().height != target.1 {
-            match tc.create_texture_target(PixelFormat::RGBA32, target.0, target.1) {
-                Ok(mut texture) => {
-                    texture.set_blend_mode(BlendMode::None);
-                    texture.set_scale_mode(ScaleMode::Nearest);
-                    scene_frame = texture;
-                    scene_frame_ready = false;
-                }
-                Err(error) => {
-                    log::warn!(
-                        "cannot resize scene target to {}x{}: {error}",
-                        target.0,
-                        target.1
-                    );
-                }
-            }
+        let text_scale = outline_text_scale(target, (lw, lh));
+        adapter.prepare_scene(&assets, &vm, &ordered_objects);
+        for quad in &last_frame.quads {
+            adapter.store.mark_needed(&quad.tex);
         }
-        let text_scale = outline_text_scale(
-            (scene_frame.query().width, scene_frame.query().height),
-            (lw, lh),
-        );
-        if scene_images_ready(&assets, &vm, &ordered_objects) {
-            let mut captured_rgba: Option<Vec<u8>> = None;
-            let need_capture = savescreen_req.is_some();
-            canvas
-                .with_texture_canvas(&mut scene_frame, |scene_canvas| {
-                    if let Err(error) = scene_canvas.set_logical_size(
-                        lw,
-                        lh,
-                        sdl3::sys::render::SDL_LOGICAL_PRESENTATION_STRETCH,
-                    ) {
-                        log::warn!("scene target logical size: {error}");
-                    }
-                    scene_canvas.set_draw_color(Color::RGB(0, 0, 0));
-                    scene_canvas.clear();
-                    if let Some(strips) = vm.geometric_wipe_strips(lw, lh) {
-                        drawn = draw_scene(
-                            scene_canvas,
-                            &tc,
-                            &assets,
-                            &mut vm,
-                            &ordered_objects,
-                            &mut gfx,
-                            font.as_mut(),
-                            &cfg,
-                            filter,
-                            (lw, lh),
-                            debug_layout,
-                            interpolation_mode,
-                            text_scale,
-                            None,
-                            Some(false),
-                        );
-                        for (x, y, w, h) in strips {
-                            drawn.extend(draw_scene(
-                                scene_canvas,
-                                &tc,
-                                &assets,
-                                &mut vm,
-                                &ordered_objects,
-                                &mut gfx,
-                                font.as_mut(),
-                                &cfg,
-                                filter,
-                                (lw, lh),
-                                debug_layout,
-                                interpolation_mode,
-                                text_scale,
-                                Some(Rect::new(x, y, w, h)),
-                                Some(true),
-                            ));
-                        }
-                    } else {
-                        drawn = draw_scene(
-                            scene_canvas,
-                            &tc,
-                            &assets,
-                            &mut vm,
-                            &ordered_objects,
-                            &mut gfx,
-                            font.as_mut(),
-                            &cfg,
-                            filter,
-                            (lw, lh),
-                            debug_layout,
-                            interpolation_mode,
-                            text_scale,
-                            None,
-                            None,
-                        );
-                    }
-                    if let Some((name, choices)) = vm.modal_menu() {
-                        // interface.html: FONTHOVERCOLOR solo con el cursor sobre el ítem.
-                        let menu_hover = menu_hit_cached(
-                            &gfx,
-                            &name,
-                            &choices,
-                            lw,
-                            lh,
-                            mouse.0,
-                            mouse.1,
-                            vm.scene.get(&name),
-                        )
-                        .unwrap_or(usize::MAX);
-                        draw_menu(
-                            scene_canvas,
-                            &tc,
-                            &assets,
-                            &vm,
-                            &mut gfx,
-                            font.as_mut(),
-                            &choices,
-                            vm.scene.get(&name),
-                            menu_hover,
-                            (lw, lh),
-                            filter,
-                            cfg.text.font.is_some(),
-                            text_scale,
-                        );
-                    } else {
-                        gfx.menu = None;
-                    }
-                    // SaveScreen: un solo readback GPU→CPU cuando hay pedido (no cada frame).
-                    if need_capture
-                        && let Ok(shot) = scene_canvas.read_pixels(None)
-                        && let Ok(shot) = shot.convert_format(PixelFormat::RGBA32)
-                    {
-                        let (w, h, pitch) = (shot.width(), shot.height(), shot.pitch() as usize);
-                        if w > 0 && h > 0 {
-                            let mut rgba = Vec::with_capacity((w * h * 4) as usize);
-                            shot.with_lock(|px: &[u8]| {
-                                for y in 0..h as usize {
-                                    rgba.extend_from_slice(
-                                        &px[y * pitch..y * pitch + w as usize * 4],
-                                    );
-                                }
-                            });
-                            captured_rgba = Some(if w == lw && h == lh {
-                                rgba
-                            } else {
-                                crate::vm::resample_nearest(&rgba, w, h, lw, lh)
-                            });
-                        }
-                    }
+        adapter.warm_scripts(&assets, &vm);
+        adapter.request_visible_frames(&assets, &vm, &ordered_objects);
+        backend.pump(&adapter.store)?;
+        let picture_ready = adapter.picture_ready(&assets, &vm, &ordered_objects);
+        if log::log_enabled!(log::Level::Debug) {
+            let mut lag = 0usize;
+            let mut anims = 0usize;
+            for (z, object) in ordered_objects.iter().enumerate() {
+                if !vm.scene.effective_visible(object)
+                    || !matches!(object.kind, Kind::Image | Kind::Button | Kind::Tile)
+                {
+                    continue;
+                }
+                let src = adapter::button_source(&vm, object);
+                if src.is_empty() {
+                    continue;
+                }
+                let key = adapter::resolve_key(&assets, &vm, &src);
+                let delays = adapter.store.delays(&key);
+                if delays.len() < 2 {
+                    continue;
+                }
+                anims += 1;
+                let index = object.display_frame();
+                let (want, uploaded, pending) = adapter.store.frame_status(&key);
+                let uploaded_s = uploaded
+                    .map(|frame| frame.to_string())
+                    .unwrap_or_else(|| "-".into());
+                if uploaded != Some(index) {
+                    lag += 1;
+                }
+                log::debug!(
+                    "anim z{z} now={now:.1} idx={index} want={want} up={uploaded_s} pending={pending} delays={} playing={} paused={}",
+                    delays.len(),
+                    object.get(Prop::PLAYING).is_some_and(Value::truthy),
+                    object.get(Prop::PAUSED).is_some_and(Value::truthy)
+                        || object.get(Prop::ANIPAUSED).is_some_and(Value::truthy),
+                );
+            }
+            let (jobs, miss, pending_set, queued) = adapter.store.frame_debug();
+            log::debug!(
+                "present now={now:.1} ready={picture_ready} hold={} anims={anims} lag={lag} steps={vm_steps} jobs={jobs} miss={miss} pending_set={pending_set} queued={queued} uploads={}",
+                !picture_ready,
+                adapter.store.stats.uploads.load(std::sync::atomic::Ordering::Relaxed),
+            );
+        }
+        if picture_ready {
+            let menu_hover = vm
+                .modal_menu()
+                .and_then(|(name, choices)| {
+                    menu_hit(&choices, vm.scene.get(&name), lw, lh, mouse.0, mouse.1)
                 })
-                .map_err(|e| format!("cannot render scene frame: {e}"))?;
-            if let (Some(req), Some(rgba)) = (savescreen_req, captured_rgba) {
-                let path = req.path.clone();
-                if !vm.complete_savescreen(&req, lw, lh, rgba) {
-                    log::warn!("SaveScreen: failed to write {path:?}");
+                .unwrap_or(usize::MAX);
+            let (mut frame, next_drawn) = adapter.build_frame(
+                &assets,
+                &mut vm,
+                &ordered_objects,
+                font.as_mut(),
+                &cfg,
+                (lw, lh),
+                debug_layout,
+                interpolation_mode,
+                text_scale,
+                menu_hover,
+            );
+            drawn = next_drawn;
+            overlay_host_chrome(
+                &mut frame,
+                &mut adapter,
+                font.as_mut(),
+                (lw, lh),
+                snapshot.is_none()
+                    && !language_picker_open
+                    && is_toolbar_visible(toolbar_open, options_open),
+                language_picker_open && snapshot.is_none(),
+                fps_meter_enabled && snapshot.is_none() && !language_picker_open,
+                options_open,
+                interpolation_mode,
+                present_scale,
+                fps_value,
+                &languages,
+                language_selection,
+            );
+            last_frame = frame;
+            backend.pump(&adapter.store)?;
+            if let Some(req) = savescreen_req {
+                match backend.capture(&adapter.store, &last_frame, (lw, lh)) {
+                    Ok(rgba) => {
+                        let path = req.path.clone();
+                        if !vm.complete_savescreen(&req, lw, lh, rgba) {
+                            log::warn!("SaveScreen: failed to write {path:?}");
+                        }
+                    }
+                    Err(error) => log::warn!("SaveScreen capture: {error}"),
                 }
             }
             scene_frame_ready = true;
         } else if let Some(req) = savescreen_req {
-            // Escena aún sin texturas: reencolar para el próximo frame listo.
             vm.pending_savescreen = Some(req);
         }
         let scene_render_ms = scene_render_started.elapsed().as_secs_f64() * 1000.0;
-        let toolbar_visible = snapshot.is_none()
-            && !language_picker_open
-            && is_toolbar_visible(toolbar_open, options_open);
-        let draw_lang = language_picker_open && snapshot.is_none();
-        let draw_fps = fps_meter_enabled && snapshot.is_none() && !language_picker_open;
-        if scene_frame_ready {
-            if let Err(error) = blit_scene_frame(&mut canvas, &mut scene_frame, (lw, lh)) {
-                log::warn!("scene blit failed; using SDL letterbox: {error}");
-                let _ = canvas.copy(
-                    &scene_frame,
-                    None,
-                    FRect::new(0.0, 0.0, lw as f32, lh as f32),
-                );
-            }
-        } else {
-            canvas.set_draw_color(Color::RGB(0, 0, 0));
-            canvas.clear();
-        }
-        if draw_lang {
-            draw_language_picker(
-                &mut canvas,
-                &tc,
-                &mut gfx,
-                font.as_mut(),
-                (lw, lh),
-                &languages,
-                language_selection,
-                (mouse.0, mouse.1),
-            );
-        }
-        if toolbar_visible {
-            draw_toolbar(
-                &mut canvas,
-                &tc,
-                &mut gfx,
-                font.as_mut(),
-                (lw, lh),
-                (mouse.0, mouse.1),
-                options_open,
-                interpolation_mode,
-                present_scale,
-                vsync_active,
-                fps_meter_enabled,
-                export_status.as_deref(),
-            );
-        }
-        if draw_fps {
-            draw_fps_meter(
-                &mut canvas,
-                &tc,
-                &mut gfx,
-                font.as_mut(),
-                fps_value,
-                refresh_rate,
-                vm_time_ms,
-                scene_time_ms,
-                present_time_ms,
-                vm_steps_per_frame,
-                vm.budget_location(),
-            );
-        }
+        let _ = scene_frame_ready;
+        backend.submit(&adapter.store, &last_frame)?;
         if texture_memory_log.elapsed() >= std::time::Duration::from_secs(5) {
             texture_memory_log = Instant::now();
-            let frame_size = scene_frame.query();
-            let stats = texture_memory_stats(&gfx, (frame_size.width, frame_size.height));
-            let total_bytes = stats
-                .image_bytes
-                .saturating_add(stats.video_bytes)
-                .saturating_add(stats.ui_bytes)
-                .saturating_add(stats.render_target_bytes);
+            let (cpu, gpu) = adapter.store.usage();
             let (asset_cache_bytes, asset_cache_limit_bytes) = assets.cache_usage();
             let mib = |bytes: usize| bytes as f64 / (1024.0 * 1024.0);
             log::info!(
-                "estimated GPU textures: total {:.1} MiB | GAL/images {:.1} MiB ({} textures) | video {:.1} MiB ({} textures) | UI/text {:.1} MiB ({} textures) | scene target {:.1} MiB | CPU asset cache {:.1}/{:.1} MiB",
-                mib(total_bytes),
-                mib(stats.image_bytes),
-                stats.image_count,
-                mib(stats.video_bytes),
-                stats.video_count,
-                mib(stats.ui_bytes),
-                stats.ui_count,
-                mib(stats.render_target_bytes),
-                mib(asset_cache_bytes),
-                mib(asset_cache_limit_bytes)
+                "present store: CPU {:.1} MiB | GPU {:.1} MiB | CPU asset cache {:.1}/{:.1} MiB",
+                mib(cpu as usize),
+                mib(gpu as usize),
+                asset_cache_bytes as f64 / (1024.0 * 1024.0),
+                asset_cache_limit_bytes as f64 / (1024.0 * 1024.0)
             );
             if let Some(audio) = audio.as_ref() {
                 match audio.memory_stats() {
@@ -1220,27 +986,20 @@ pub fn run(
             if now - last_dbg >= 1000.0 {
                 last_dbg = now;
                 let n = drawn.iter().filter(|d| d.status == "drawn").count();
-                let (ww, wh) = canvas.window().size();
+                let (ww, wh) = backend.window().size();
                 // Tamaño real en píxeles, consultado en cada log (output_size() puede venir
                 // afectado por la presentación lógica)
-                let (pw, ph) = canvas.window().size_in_pixels();
-                let (rw, rh) = canvas.output_size().unwrap_or((0, 0));
-                let vp = canvas.viewport();
+                let (pw, ph) = backend.window().size_in_pixels();
                 log::debug!(
-                    "render frame {frame}: {} objects, {n} drawn | window {ww}x{wh} output {pw}x{ph} logical {lw}x{lh} viewport ({},{} {}x{}) scale {:?}",
+                    "render frame {frame}: {} objects, {n} drawn | window {ww}x{wh} output {pw}x{ph} logical {lw}x{lh}",
                     drawn.len(),
-                    vp.x(),
-                    vp.y(),
-                    vp.width(),
-                    vp.height(),
-                    canvas.scale()
                 );
                 // Dónde cae el lienzo lógico en píxeles reales (letterbox: escala uniforme, centrado)
                 let (bx, by, cw, chh) = crate::util::letterbox((pw, ph), (lw, lh));
                 let k = cw / lw as f64;
                 log::debug!(
-                    "canvas in window pixels {pw}x{ph} (render output_size {rw}x{rh}): ({bx:.0},{by:.0} {cw:.0}x{chh:.0}) scale {k:.3}; pixel density {:.2} (pixels/window {:.2}x{:.2})",
-                    canvas.window().pixel_density(),
+                    "present in window pixels {pw}x{ph}: ({bx:.0},{by:.0} {cw:.0}x{chh:.0}) scale {k:.3}; pixel density {:.2} (pixels/window {:.2}x{:.2})",
+                    backend.window().pixel_density(),
                     pw as f64 / ww.max(1) as f64,
                     ph as f64 / wh.max(1) as f64
                 );
@@ -1263,25 +1022,15 @@ pub fn run(
         if let Some((n, path)) = &snapshot
             && frame >= *n
         {
-            let shot = canvas.read_pixels(None).map_err(|e| e.to_string())?;
-            let shot = shot
-                .convert_format(PixelFormat::RGBA32)
-                .map_err(|e| e.to_string())?;
-            let (w, h, pitch) = (shot.width(), shot.height(), shot.pitch() as usize);
-            let mut rgba = Vec::with_capacity((w * h * 4) as usize);
-            shot.with_lock(|px: &[u8]| {
-                for y in 0..h as usize {
-                    rgba.extend_from_slice(&px[y * pitch..y * pitch + w as usize * 4]);
-                }
-            });
-            image::save_buffer(path, &rgba, w, h, image::ColorType::Rgba8)
+            let rgba = backend.capture(&adapter.store, &last_frame, (lw, lh))?;
+            image::save_buffer(path, &rgba, lw, lh, image::ColorType::Rgba8)
                 .map_err(|e| e.to_string())?;
             log::info!(
-                "snapshot of frame {frame} ({w}x{h}) written to {}",
+                "snapshot of frame {frame} ({lw}x{lh}) written to {}",
                 path.display()
             );
             println!(
-                "snapshot: frame {frame}, {w}x{h}, {} objects ({} drawn) -> {}",
+                "snapshot: frame {frame}, {lw}x{lh}, {} objects ({} drawn) -> {}",
                 drawn.len(),
                 drawn.iter().filter(|d| d.status == "drawn").count(),
                 path.display()
@@ -1289,7 +1038,6 @@ pub fn run(
             break;
         }
         let present_started = Instant::now();
-        canvas.present();
         let present_ms = present_started.elapsed().as_secs_f64() * 1000.0;
         fps_present_count = fps_present_count.saturating_add(1);
         vm_time_sum_ms += vm_update_ms;
@@ -1340,106 +1088,6 @@ pub fn run(
         }
     }
     Ok(())
-}
-
-fn corner_inset(distance: f32, radius: f32) -> f32 {
-    if radius <= 0.5 || distance >= radius {
-        return 0.0;
-    }
-    let opposite = radius - distance;
-    radius - (radius * radius - opposite * opposite).max(0.0).sqrt()
-}
-
-/// `radii` is top-left, top-right, bottom-right, bottom-left.
-fn fill_round_rect(canvas: &mut Canvas<Window>, rect: FRect, radii: [f32; 4], color: Color) {
-    if rect.w <= 0.0 || rect.h <= 0.0 {
-        return;
-    }
-    let max_radius = (rect.w * 0.5).min(rect.h * 0.5);
-    let radii = radii.map(|radius| radius.clamp(0.0, max_radius));
-    canvas.set_draw_color(color);
-    let rows = rect.h.ceil() as i32;
-    for row in 0..rows {
-        let y = (row as f32 + 0.5).min(rect.h);
-        let left = if y < radii[0] {
-            corner_inset(y, radii[0])
-        } else {
-            corner_inset(rect.h - y, radii[3])
-        };
-        let right = if y < radii[1] {
-            corner_inset(y, radii[1])
-        } else {
-            corner_inset(rect.h - y, radii[2])
-        };
-        let width = rect.w - left - right;
-        if width <= 0.0 {
-            continue;
-        }
-        let _ = canvas.fill_rect(FRect::new(rect.x + left, rect.y + row as f32, width, 1.0));
-    }
-}
-
-fn fill_round_chip(canvas: &mut Canvas<Window>, rect: FRect, fill: Color, rim: Color) {
-    let radius = rect.h * 0.5;
-    fill_round_rect(canvas, rect, [radius; 4], rim);
-    let inner_radius = (radius - 1.0).max(0.0);
-    fill_round_rect(
-        canvas,
-        FRect::new(
-            rect.x + 1.0,
-            rect.y + 1.0,
-            (rect.w - 2.0).max(1.0),
-            (rect.h - 2.0).max(1.0),
-        ),
-        [inner_radius; 4],
-        fill,
-    );
-}
-
-fn fill_vertical_fade(canvas: &mut Canvas<Window>, rect: FRect, top: [u8; 4], bottom: [u8; 4]) {
-    if rect.w <= 0.0 || rect.h <= 0.0 {
-        return;
-    }
-    let rows = rect.h.ceil() as i32;
-    let denom = (rows - 1).max(1) as f32;
-    for row in 0..rows {
-        let t = row as f32 / denom;
-        let sample = |index: usize| {
-            (top[index] as f32 + (bottom[index] as f32 - top[index] as f32) * t).round() as u8
-        };
-        canvas.set_draw_color(Color::RGBA(sample(0), sample(1), sample(2), sample(3)));
-        let _ = canvas.fill_rect(FRect::new(rect.x, rect.y + row as f32, rect.w, 1.0));
-    }
-}
-
-fn rect_contains(rect: FRect, x: f32, y: f32) -> bool {
-    x >= rect.x && x < rect.x + rect.w && y >= rect.y && y < rect.y + rect.h
-}
-
-enum ChromeChip {
-    Idle,
-    Hover,
-    On,
-}
-
-fn chrome_chip_colors(kind: ChromeChip) -> (Color, Color, [u8; 4]) {
-    match kind {
-        ChromeChip::On => (
-            Color::RGBA(196, 148, 78, 242),
-            Color::RGBA(236, 208, 156, 255),
-            [42, 30, 18, 255],
-        ),
-        ChromeChip::Hover => (
-            Color::RGBA(214, 176, 112, 70),
-            Color::RGBA(222, 186, 128, 190),
-            [248, 242, 230, 255],
-        ),
-        ChromeChip::Idle => (
-            Color::RGBA(255, 246, 232, 22),
-            Color::RGBA(255, 246, 232, 52),
-            [244, 238, 228, 255],
-        ),
-    }
 }
 
 #[cfg(test)]

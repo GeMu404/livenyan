@@ -17,8 +17,8 @@ pub(super) fn start(
     size: OutputSize,
     repeat: bool,
 ) -> Result<(Decoder, u32, u32), String> {
-    let image = crate::gal::decode(data).map_err(|e| e.to_string())?;
-    let (native_w, native_h) = (image.w, image.h);
+    let player = crate::gal::GalPlayer::open(data).map_err(|e| e.to_string())?;
+    let (native_w, native_h) = player.size();
     if native_w == 0 || native_h == 0 {
         return Err("GaleX video size must be nonzero".into());
     }
@@ -32,23 +32,11 @@ pub(super) fn start(
         OutputSize::Source | OutputSize::KnownNative(_, _) => (native_w, native_h, false),
     };
 
-    let mut rgba_frames: Vec<Arc<[u8]>> = Vec::with_capacity(1 + image.frames.len());
-    rgba_frames.push(Arc::from(maybe_scale(
-        &image.rgba,
-        native_w,
-        native_h,
-        out_w,
-        out_h,
-        scale,
-    )));
-    for frame in &image.frames {
-        rgba_frames.push(Arc::from(maybe_scale(
-            frame, native_w, native_h, out_w, out_h, scale,
-        )));
+    let frame_count = player.frame_count();
+    if frame_count == 0 {
+        return Err("GaleX video has no frames".into());
     }
-
-    let delays = normalize_delays(&image.delays, rgba_frames.len());
-    let sequence = build_sequence(&rgba_frames, &delays);
+    let delays = normalize_delays(player.delays(), frame_count);
     let cycle_ms: u64 = delays.iter().map(|d| u64::from(*d)).sum();
 
     let (sender, frames) = mpsc::sync_channel(2);
@@ -57,7 +45,19 @@ pub(super) fn start(
     let worker = thread::Builder::new()
         .name("livenyan-video-gal".into())
         .spawn(move || {
-            emit_sequence(&sequence, cycle_ms, repeat, sender, thread_stop);
+            emit_player(
+                player,
+                delays,
+                cycle_ms,
+                native_w,
+                native_h,
+                out_w,
+                out_h,
+                scale,
+                repeat,
+                sender,
+                thread_stop,
+            );
         })
         .map_err(|e| format!("cannot start GaleX video thread: {e}"))?;
 
@@ -99,37 +99,21 @@ fn normalize_delays(delays: &[u32], frame_count: usize) -> Vec<u32> {
     }
 }
 
-struct TimedFrame {
-    pixels: Arc<[u8]>,
-    pts_ms: u64,
-    duplicate: bool,
-}
-
-fn build_sequence(frames: &[Arc<[u8]>], delays: &[u32]) -> Vec<TimedFrame> {
-    let mut out = Vec::with_capacity(frames.len());
-    let mut pts_ms: u64 = 0;
-    let mut prev: Option<&[u8]> = None;
-    for (pixels, delay) in frames.iter().zip(delays.iter()) {
-        let duplicate = prev.is_some_and(|p| p == pixels.as_ref());
-        out.push(TimedFrame {
-            pixels: Arc::clone(pixels),
-            pts_ms,
-            duplicate,
-        });
-        pts_ms = pts_ms.saturating_add(u64::from(*delay));
-        prev = Some(pixels.as_ref());
-    }
-    out
-}
-
-fn emit_sequence(
-    sequence: &[TimedFrame],
+fn emit_player(
+    player: crate::gal::GalPlayer,
+    delays: Vec<u32>,
     cycle_ms: u64,
+    native_w: u32,
+    native_h: u32,
+    out_w: u32,
+    out_h: u32,
+    scale: bool,
     repeat: bool,
     sender: SyncSender<Message>,
     stop: Arc<AtomicBool>,
 ) {
-    if sequence.is_empty() {
+    let frame_count = player.frame_count();
+    if frame_count == 0 {
         let _ = send_message(
             &sender,
             Message::Finished(Err("GaleX video has no frames".into())),
@@ -140,22 +124,35 @@ fn emit_sequence(
     let cycle_ms = cycle_ms.max(1);
     let mut pass = 0u64;
     loop {
-        for frame in sequence {
+        let mut pts_ms = pass.saturating_mul(cycle_ms);
+        let mut previous: Option<Vec<u8>> = None;
+        for (index, delay) in delays.iter().copied().enumerate().take(frame_count) {
             if stop.load(Ordering::Acquire) {
                 return;
             }
-            let pts_ms = frame.pts_ms.saturating_add(pass.saturating_mul(cycle_ms));
+            let Some(pixels) = player.frame(index) else {
+                let _ = send_message(
+                    &sender,
+                    Message::Finished(Err(format!("GaleX video frame {index} failed"))),
+                    &stop,
+                );
+                return;
+            };
+            let scaled = maybe_scale(&pixels, native_w, native_h, out_w, out_h, scale);
+            let duplicate = previous.as_ref().is_some_and(|prev| prev == &scaled);
+            previous = Some(scaled.clone());
             if !send_message(
                 &sender,
                 Message::Frame(DecodedFrame {
-                    pixels: Arc::clone(&frame.pixels),
+                    pixels: Arc::from(scaled),
                     pts_seconds: pts_ms as f64 / 1000.0,
-                    duplicate: frame.duplicate,
+                    duplicate,
                 }),
                 &stop,
             ) {
                 return;
             }
+            pts_ms = pts_ms.saturating_add(u64::from(delay));
         }
         if !repeat {
             break;

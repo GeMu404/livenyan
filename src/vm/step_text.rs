@@ -4,6 +4,18 @@ use crate::lsb::expr::{Value, eval};
 use crate::lsb::names::Prop;
 use crate::scene::TextItem;
 
+fn object_image_sources(object: &crate::scene::Obj) -> Vec<String> {
+    let mut sources = vec![
+        object.str(Prop::SOURCE),
+        object.str(Prop::THUMBSOURCE),
+        object.str(Prop::BUTTONSOURCE),
+        object.str(Prop::HOVERSOURCE),
+        object.str(Prop::PRESSEDSOURCE),
+    ];
+    sources.retain(|source| !source.is_empty());
+    sources
+}
+
 fn message_lineage(scene: &crate::scene::Scene) -> std::collections::HashSet<String> {
     let mut keep = std::collections::HashSet::new();
     for object in scene.live() {
@@ -194,6 +206,8 @@ impl Vm {
         } else {
             self.wipe_fade = None;
         }
+        self.request_flip_images(&plan);
+        self.warm_stack();
         let defer = t > 0.0 && !self.skip;
         if defer {
             self.flip_plan = Some(plan);
@@ -294,11 +308,53 @@ impl Vm {
         }
     }
 
+    /// Blanco/negro cambian de superficie cuando el color cubre la pantalla.
+    /// El overlay sigue hasta el final del tiempo.
+    pub(crate) fn apply_flip_when_covered(&mut self) {
+        let covered = self
+            .wipe_flash
+            .as_ref()
+            .is_some_and(|flash| flash.covers_swap(self.now));
+        if covered && let Some(plan) = self.flip_plan.take() {
+            self.apply_flip_plan(plan);
+        }
+    }
+
     /// Tras WaitUntil de un Flip: aplica el cambio de pantalla.
     pub(crate) fn finish_flip_wait(&mut self) {
         self.wipe_fade = None;
         if let Some(plan) = self.flip_plan.take() {
             self.apply_flip_plan(plan);
+        }
+    }
+
+    fn request_flip_images(&self, plan: &super::FlipPlan) {
+        for name in self.flip_image_names(plan) {
+            self.request_object_images(&name);
+        }
+    }
+
+    fn flip_image_names(&self, plan: &super::FlipPlan) -> Vec<String> {
+        let mut names = plan.restore.clone();
+        names.extend(plan.fade_in.iter().cloned());
+        names.extend(self.scene.back_names());
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    fn request_object_images(&self, name: &str) {
+        let Some(object) = self.scene.get(name) else {
+            return;
+        };
+        for source in object_image_sources(object) {
+            if let Some(resolved) = self
+                .assets
+                .data()
+                .resolve(&source, crate::assets::IMAGE_EXTS)
+            {
+                self.assets.request(&resolved);
+            }
         }
     }
 

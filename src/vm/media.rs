@@ -625,12 +625,16 @@ impl Vm {
                 continue;
             };
             let (file, start) = (anim.source, anim.started);
+            // El reloj espera el GAL ya decodificado. El present no parsea el archivo.
             let delays = match self.assets.try_get(&file) {
-                Some(crate::assets::Asset::Image(img)) => img.delays.clone(),
+                Some(Asset::Image(image)) => image.delays.clone(),
                 Some(_) => vec![],
-                None => continue, // aún cargando
+                None => continue,
             };
             if delays.len() < 2 {
+                if self.assets.try_get(&file).is_none() {
+                    continue;
+                }
                 if let Some(object) = self.scene.get_mut(&n) {
                     object.anim = None;
                 }

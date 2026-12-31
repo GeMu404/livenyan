@@ -14,7 +14,8 @@ use std::time::Instant;
 #[command(name = "livenyan", version, about)]
 struct Cli {
     /// Juego: .exe con archivo VF, .dat/.ext, o directorio (del juego o extraído).
-    game: PathBuf,
+    #[arg(required_unless_present = "present_test")]
+    game: Option<PathBuf>,
     /// Muestra información del archivo/juego y sale.
     #[arg(long)]
     info: bool,
@@ -80,6 +81,9 @@ struct Cli {
     /// Sin audio.
     #[arg(long)]
     mute: bool,
+    /// Corre el juego sintético del presenter y escribe contadores.
+    #[arg(long)]
+    present_test: bool,
 }
 
 fn parse_res(s: &str) -> Result<(u32, u32), String> {
@@ -103,6 +107,25 @@ fn main() {
 }
 
 fn real_main(cli: Cli, t0: Instant) -> Result<(), String> {
+    if cli.present_test {
+        let dir = std::env::temp_dir().join("livenyan-present-game");
+        livenyan::present::write_fixtures(&dir)?;
+        let stats = livenyan::present::run_window(&dir, 3)?;
+        println!(
+            "present-test decode={} read={} cache={} uploads={} reupload={} submits={} missing={} readbacks={} cpu={} gpu={}",
+            stats.present_decodes,
+            stats.present_frame_reads,
+            stats.cache_writes,
+            stats.uploads,
+            stats.reuploads_static,
+            stats.submits,
+            stats.missing_quads,
+            stats.readbacks,
+            stats.cpu_pixel_bytes,
+            stats.gpu_bytes
+        );
+        return Ok(());
+    }
     let mut cfg = Config::load(cli.config.as_deref())?;
     if let Some(r) = &cli.renderer {
         cfg.window.renderer = r.clone();
@@ -128,7 +151,8 @@ fn real_main(cli: Cli, t0: Instant) -> Result<(), String> {
     if cli.mute {
         cfg.audio.enabled = false;
     }
-    let game = Game::open(&cli.game, &cfg)?;
+    let game_path = cli.game.as_ref().ok_or("falta el juego")?;
+    let game = Game::open(game_path, &cfg)?;
     log::info!(
         "opened {} in {:.1} ms: {} entries, entry={}, {}x{} ({})",
         game.data.describe(),

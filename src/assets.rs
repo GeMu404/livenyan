@@ -32,9 +32,7 @@ pub enum Asset {
 impl Asset {
     fn bytes(&self) -> usize {
         match self {
-            Asset::Image(i) => i.frames.iter().fold(i.rgba.len(), |bytes, frame| {
-                bytes.saturating_add(frame.len())
-            }),
+            Asset::Image(i) => i.resident_bytes(),
             Asset::Sound(p) => p.samples.len() * 2,
             Asset::Script { bytes, .. } => *bytes,
             Asset::Bytes(b) => b.len(),
@@ -178,7 +176,6 @@ pub struct Stats {
 struct Shared {
     data: Arc<GameData>,
     slots: Mutex<(HashMap<String, Slot>, u64, usize)>, // (slots, reloj LRU, bytes)
-    image_decode: Mutex<()>,
     cv: Condvar,
     stats: Stats,
     cap_bytes: usize,
@@ -213,13 +210,17 @@ pub fn decode(data: &GameData, name: &str) -> Asset {
     match ext(name).as_str() {
         "gal" | "png" | "jpg" | "jpeg" | "bmp" => {
             log::debug!("decoding image {name} ({} bytes)", raw.len());
-            match gal::decode_any(&raw) {
+            match if raw.starts_with(b"Gale") {
+                gal::decode_runtime(&raw)
+            } else {
+                gal::decode_any(&raw)
+            } {
                 Ok(i) => {
                     log::debug!(
                         "decoded image {name}: {}x{}, {} frame(s), delays {:?}",
                         i.w,
                         i.h,
-                        i.frames.len() + 1,
+                        i.frame_count(),
                         i.delays
                     );
                     Asset::Image(Arc::new(i))
@@ -302,7 +303,6 @@ impl Assets {
         let sh = Arc::new(Shared {
             data,
             slots: Mutex::new((HashMap::new(), 0, 0)),
-            image_decode: Mutex::new(()),
             cv: Condvar::new(),
             stats: Stats::default(),
             cap_bytes: cache_mb * 1024 * 1024,
@@ -428,7 +428,6 @@ impl Assets {
 
 fn timed_decode(sh: &Shared, name: &str) -> Asset {
     let t = Instant::now();
-    let _image_decode = is_image(name).then(|| sh.image_decode.lock().unwrap());
     let a = decode(&sh.data, name);
     let ms = t.elapsed().as_secs_f64() * 1000.0;
     sh.stats.decoded.fetch_add(1, Ordering::Relaxed);
@@ -445,7 +444,7 @@ fn timed_decode(sh: &Shared, name: &str) -> Asset {
             "load image {name}: {}x{}, {} frame(s) in {ms:.1} ms",
             image.w,
             image.h,
-            image.frames.len() + 1
+            image.frame_count()
         ),
         Asset::Sound(pcm) => log::info!(
             "load sound {name}: {} Hz, {} ch, {} samples in {ms:.1} ms",
@@ -502,7 +501,7 @@ fn worker(sh: Arc<Shared>, urgent: Receiver<String>, prefetch: Receiver<String>)
             },
         };
         let a = timed_decode(&sh, &name);
-        store(&sh, &name, a);
+        store(&sh, &name, a.clone());
     }
 }
 
@@ -558,13 +557,13 @@ mod tests {
 
     #[test]
     fn image_bytes_include_all_animation_frames() {
-        let image = gal::Image {
-            w: 2,
-            h: 2,
-            rgba: vec![0; 16],
-            frames: vec![vec![0; 16], vec![0; 16]],
-            delays: vec![100, 100, 100],
-        };
+        let image = gal::Image::packed(
+            2,
+            2,
+            vec![0; 16],
+            vec![vec![0; 16], vec![0; 16]],
+            vec![100, 100, 100],
+        );
 
         assert_eq!(Asset::Image(Arc::new(image)).bytes(), 48);
     }
@@ -613,13 +612,13 @@ mod tests {
         let a = Assets::new(data, 2, 64);
         match a.get("anim.gal") {
             Asset::Image(img) => {
-                assert_eq!(img.frames.len(), 2);
+                assert_eq!(img.extra_len(), 2);
                 assert_eq!(img.delays, vec![67, 233, 67]);
-                assert_eq!(&img.frames[1][0..4], &[0, 255, 0, 255]);
+                assert_eq!(&img.copy_frame(2).unwrap()[0..4], &[0, 255, 0, 255]);
                 let direct = crate::gal::decode(&raw).unwrap();
                 assert_eq!(
-                    (direct.frames.len(), &direct.delays),
-                    (img.frames.len(), &img.delays)
+                    (direct.extra_len(), &direct.delays),
+                    (img.extra_len(), &img.delays)
                 );
             }
             _ => panic!("anim.gal"),

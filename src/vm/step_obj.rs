@@ -211,11 +211,20 @@ impl Vm {
         // Después de create: ObjDel deja el slot en Gone y watch_anim no
         // encuentra objeto. Si corre antes, el GAL nuevo nace sin anim y
         // se queda en el frame 0 (las preview de PrevMenu no pasan por aquí).
-        if matches!(kind, CmdType::ImgNew | CmdType::Button | CmdType::MapImgNew)
-            && !src.is_empty()
+        if matches!(
+            kind,
+            CmdType::ImgNew | CmdType::Button | CmdType::MapImgNew | CmdType::TileNew
+        ) && !src.is_empty()
             && movie.is_none()
         {
             self.watch_anim(&name, &src);
+        }
+        // graphic.html: el tile anima en repetición si el SOURCE es un GAL.
+        if kind == CmdType::TileNew
+            && let Some(object) = self.scene.get_mut(&name)
+            && object.get(Prop::REPEAT).is_none()
+        {
+            object.props.insert(Prop::REPEAT, Value::Bool(true));
         }
         if kind == CmdType::PrevMenuNew {
             self.load_prevmenu(&name, &src);

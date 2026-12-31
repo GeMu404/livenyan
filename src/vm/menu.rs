@@ -74,10 +74,14 @@ fn menu_image_size(assets: &Assets, source: &str) -> Option<(u32, u32)> {
         return None;
     }
     let name = assets.data().resolve(source, IMAGE_EXTS)?;
-    match assets.get(&name) {
-        crate::assets::Asset::Image(image) => Some((image.w, image.h)),
-        _ => None,
-    }
+    assets
+        .data()
+        .read_prefix(&name, 65536)
+        .and_then(|bytes| crate::gal::peek_size(&bytes))
+        .or_else(|| {
+            let bytes = assets.data().read(&name).ok()?;
+            crate::gal::peek_size(&bytes)
+        })
 }
 
 impl Vm {

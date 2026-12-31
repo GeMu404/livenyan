@@ -744,13 +744,7 @@ mod tests {
 
     #[test]
     fn inline_image_composites_rgba_pixels_into_text_surface() {
-        let image = Image {
-            w: 1,
-            h: 1,
-            rgba: vec![240, 40, 20, 255],
-            frames: vec![],
-            delays: vec![],
-        };
+        let image = Image::packed(1, 1, vec![240, 40, 20, 255], vec![], vec![]);
         let mut target = vec![0; 2 * 2 * 4];
 
         blit_inline_image(&mut target, (2, 2), &image, (1, 0), (1, 1));

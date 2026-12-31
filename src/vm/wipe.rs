@@ -446,6 +446,14 @@ impl WipeFlash {
         }
     }
 
+    /// Momento de pasar a la superficie nueva. Blanco/negro: el manual
+    /// pone el cambio en el color, a mitad del tiempo. Flash: el blanco
+    /// ya cubre el primer instante.
+    pub fn covers_swap(&self, now: f64) -> bool {
+        let p = ((now - self.started_at) / self.dur_ms).clamp(0.0, 1.0);
+        if self.peak_mid { p >= 0.5 } else { true }
+    }
+
     /// RGBA del overlay en `now`, o `None` si ya terminó.
     pub fn rgba(&self, now: f64) -> Option<(u8, u8, u8, u8)> {
         let p = ((now - self.started_at) / self.dur_ms).clamp(0.0, 1.0);

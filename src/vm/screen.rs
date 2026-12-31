@@ -135,10 +135,11 @@ impl Vm {
                     .assets
                     .data()
                     .resolve(&fade.source, crate::assets::IMAGE_EXTS)?;
-                match self.assets.try_get(&resolved) {
-                    Some(crate::assets::Asset::Image(image)) => Some(image),
-                    _ => None,
-                }
+                self.assets.data().read(&resolved).ok().and_then(|bytes| {
+                    crate::gal::decode_runtime(&bytes)
+                        .ok()
+                        .map(std::sync::Arc::new)
+                })
             });
             let Some(image) = image else {
                 return Some(vec![]);
