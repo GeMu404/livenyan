@@ -166,6 +166,43 @@ pub fn caption_align_shift(align: u8, box_w: u32, text_w: u32) -> i32 {
     }
 }
 
+/// Glifos de un CGCaption: celda en la hoja y X relativa ya alineada.
+/// `text.html`: `PR_MAPTEXT` indexa la hoja; el present recorta esa celda.
+pub fn cg_caption_places(
+    text: &str,
+    map: &str,
+    glyph_w: u32,
+    glyph_h: u32,
+    sheet_w: u32,
+    sheet_h: u32,
+    box_w: u32,
+    align: u8,
+) -> Vec<(u32, u32, i32)> {
+    if glyph_w == 0 || glyph_h == 0 || map.is_empty() {
+        return Vec::new();
+    }
+    let mut indexes = Vec::new();
+    for ch in text.chars() {
+        if let Some(index) = map.chars().position(|mapped| mapped == ch) {
+            indexes.push(index);
+        }
+    }
+    let text_w = glyph_w.saturating_mul(indexes.len() as u32);
+    let box_w = if box_w > 0 { box_w } else { text_w.max(1) };
+    let shift = caption_align_shift(align, box_w, text_w);
+    let mut places = Vec::with_capacity(indexes.len());
+    for (i, index) in indexes.into_iter().enumerate() {
+        let Some((gx, gy)) = glyph_cell(index, sheet_w, glyph_w, glyph_h) else {
+            continue;
+        };
+        if gx < 0 || gy < 0 || gx as u32 + glyph_w > sheet_w || gy as u32 + glyph_h > sheet_h {
+            continue;
+        }
+        places.push((gx as u32, gy as u32, shift + (i as u32 * glyph_w) as i32));
+    }
+    places
+}
+
 /// Caja de clic. El dibujo ancla el tiro en el borde y lo deja salir si la
 /// barra es más baja (`saturating_sub`); el hit tiene que cubrir ese sobrante.
 pub fn slider_hit_size(
@@ -230,6 +267,14 @@ mod tests {
         assert_eq!(glyph_cell(2, 132, 12, 18), Some((24, 0)));
         assert_eq!(caption_align_shift(2, 36, 36), 0);
         assert_eq!(caption_align_shift(2, 400, 36), 364);
+        assert_eq!(
+            cg_caption_places("12", "0123456789", 12, 18, 120, 18, 0, 0),
+            vec![(12, 0, 0), (24, 0, 12)]
+        );
+        assert_eq!(
+            cg_caption_places("12", "0123456789", 12, 18, 120, 18, 48, 2),
+            vec![(12, 0, 24), (24, 0, 36)]
+        );
     }
 
     #[test]

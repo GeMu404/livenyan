@@ -11,7 +11,9 @@ use crate::interpolation::InterpolationMode;
 use crate::lsb::{CmdType, Prop, expr::Value};
 use crate::present::{Blend, Frame, Quad, Ready, Store, Wipe};
 use crate::scene::{Kind, Obj, TextItem, brightness_draw};
-use crate::slider::{SliderPart, gauge_cell_len, gauge_fill_span, gauge_fraction, slider_size};
+use crate::slider::{
+    SliderPart, cg_caption_places, gauge_cell_len, gauge_fill_span, gauge_fraction, slider_size,
+};
 use crate::text::{TextRenderer, tcolor};
 use crate::vm::Vm;
 use std::collections::HashMap;
@@ -259,11 +261,12 @@ impl Adapter {
             {
                 return false;
             }
-            if matches!(
+            let sourced_picture = matches!(
                 object.kind,
                 Kind::Image | Kind::Button | Kind::Tile | Kind::Slider | Kind::Particle
-            ) && in_picture(object.int(Prop::PRIORITY, 0))
-            {
+            ) || (object.kind == Kind::Caption
+                && object.cmd == CmdType::CGCaption as u8);
+            if sourced_picture && in_picture(object.int(Prop::PRIORITY, 0)) {
                 for source in object_sources(vm, object) {
                     if !image_ready(&source) {
                         return false;
@@ -506,8 +509,10 @@ impl Adapter {
                     let key = resolve_key(assets, vm, &src);
                     let mut frame_index = object.display_frame();
                     if interpolation_mode != InterpolationMode::Off
-                        && let Some((current, next, progress)) =
-                            vm.animation_frame_blend(&object.name, &self.animation_delays(assets, &key))
+                        && let Some((current, next, progress)) = vm.animation_frame_blend(
+                            &object.name,
+                            &self.animation_delays(assets, &key),
+                        )
                     {
                         frame_index = current;
                         if progress > 0.0 && next != current {
@@ -601,8 +606,10 @@ impl Adapter {
                     }
                     if object.kind != Kind::Tile
                         && interpolation_mode == InterpolationMode::Crossfade
-                        && let Some((_, next, progress)) =
-                            vm.animation_frame_blend(&object.name, &self.animation_delays(assets, &key))
+                        && let Some((_, next, progress)) = vm.animation_frame_blend(
+                            &object.name,
+                            &self.animation_delays(assets, &key),
+                        )
                         && progress > 0.0
                         && next != frame_index
                         && self.store.state(&format!("{key}#blend")) != Ready::Missing
@@ -788,6 +795,11 @@ impl Adapter {
                             c[2] as f32 / 255.0,
                             c[3] as f32 / 255.0,
                         ],
+                    );
+                }
+                Kind::Caption if object.cmd == CmdType::CGCaption as u8 => {
+                    self.push_cg_caption(
+                        &mut frame, assets, vm, object, x, y, alpha, additive, clip,
                     );
                 }
                 Kind::Message | Kind::Caption | Kind::Edit | Kind::Memo => {
@@ -1006,6 +1018,55 @@ impl Adapter {
             false,
             clip,
         );
+    }
+
+    fn push_cg_caption(
+        &mut self,
+        frame: &mut Frame,
+        assets: &Assets,
+        vm: &Vm,
+        object: &Obj,
+        x: f64,
+        y: f64,
+        alpha: u8,
+        additive: bool,
+        clip: Option<[i32; 4]>,
+    ) {
+        let src = object.str(Prop::SOURCE);
+        let key = resolve_key(assets, vm, &src);
+        let Some((sheet_w, sheet_h)) = self.store.size(&key) else {
+            return;
+        };
+        let glyph_w = object.int(Prop::GLYPHWIDTH, 0).max(0) as u32;
+        let glyph_h = object.int(Prop::GLYPHHEIGHT, 0).max(0) as u32;
+        let places = cg_caption_places(
+            &object.str(Prop::TEXT),
+            &object.str(Prop::MAPTEXT),
+            glyph_w,
+            glyph_h,
+            sheet_w,
+            sheet_h,
+            object.int(Prop::WIDTH, 0).max(0) as u32,
+            object.int(Prop::HALIGN, 0).clamp(0, 2) as u8,
+        );
+        for (gx, gy, dx) in places {
+            push_quad(
+                frame,
+                &key,
+                x as f32 + dx as f32,
+                y as f32,
+                glyph_w as f32,
+                glyph_h as f32,
+                uv_rect(gx, gy, glyph_w, glyph_h, sheet_w, sheet_h),
+                [1.0, 1.0, 1.0, alpha as f32 / 255.0],
+                additive,
+                0.0,
+                [0.0, 0.0],
+                false,
+                false,
+                clip,
+            );
+        }
     }
 
     fn push_slider(
