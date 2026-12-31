@@ -178,9 +178,39 @@ impl Config {
             self.assets.threads
         } else {
             std::thread::available_parallelism()
-                .map(|n| n.get())
+                .map(|n| n.get().saturating_sub(1).max(2))
                 .unwrap_or(4)
-                .clamp(2, 8)
+        }
+    }
+
+    #[cfg(target_os = "vita")]
+    pub fn limit_vita_memory(&mut self) {
+        let requested = (
+            self.assets.threads,
+            self.assets.prefetch_lookahead,
+            self.assets.cache_mb,
+        );
+        self.assets.threads = match self.assets.threads {
+            0 => 1,
+            threads => threads.min(2),
+        };
+        self.assets.prefetch_lookahead = self.assets.prefetch_lookahead.min(24);
+        self.assets.cache_mb = self.assets.cache_mb.min(16);
+        let effective = (
+            self.assets.threads,
+            self.assets.prefetch_lookahead,
+            self.assets.cache_mb,
+        );
+        if requested != effective {
+            log::info!(
+                "limiting Vita asset memory: decoder threads {} -> {}, prefetch {} -> {}, cache {} -> {} MiB",
+                requested.0,
+                effective.0,
+                requested.1,
+                effective.1,
+                requested.2,
+                effective.2
+            );
         }
     }
 }
