@@ -53,6 +53,42 @@ pub(crate) fn map_logical_clip(
     clamp_target_rect(x, y, w, h, out_w, out_h)
 }
 
+/// Lienzo lógico ya llevado al letterbox. Fuera de él no se pinta (I2).
+pub(crate) fn logical_viewport_clip(
+    logical: (u32, u32),
+    box_x: f32,
+    box_y: f32,
+    sx: f32,
+    sy: f32,
+    out_w: u32,
+    out_h: u32,
+) -> Option<(i32, i32, u32, u32)> {
+    map_logical_clip(
+        [0, 0, logical.0 as i32, logical.1 as i32],
+        box_x,
+        box_y,
+        sx,
+        sy,
+        out_w,
+        out_h,
+    )
+}
+
+pub(crate) fn intersect_clip(
+    a: (i32, i32, u32, u32),
+    b: (i32, i32, u32, u32),
+) -> Option<(i32, i32, u32, u32)> {
+    let x0 = a.0.max(b.0);
+    let y0 = a.1.max(b.1);
+    let x1 = (a.0 + a.2 as i32).min(b.0 + b.2 as i32);
+    let y1 = (a.1 + a.3 as i32).min(b.1 + b.3 as i32);
+    if x1 <= x0 || y1 <= y0 {
+        None
+    } else {
+        Some((x0, y0, (x1 - x0) as u32, (y1 - y0) as u32))
+    }
+}
+
 fn clamp_target_rect(
     x: i32,
     y: i32,

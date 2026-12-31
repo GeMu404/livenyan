@@ -337,6 +337,18 @@ mod tests {
         );
         assert_eq!(outside, &[0, 0, 0, 255], "clipped outside {outside:?}");
 
+        let mut letterboxed = Frame::new((16, 16));
+        letterboxed.sprite("new", 0.0, -8.0, 16.0, 16.0);
+        let tall = gpu.render_offscreen(&store, &letterboxed, 16, 32).unwrap();
+        let bar = &tall[0..4];
+        assert_eq!(bar, &[0, 0, 0, 255], "letterbox bar {bar:?}");
+        let inside_i = ((12 * 16 + 8) * 4) as usize;
+        let inside_view = &tall[inside_i..inside_i + 4];
+        assert!(
+            inside_view[1] > 150 && inside_view[0] < 80,
+            "letterbox inside {inside_view:?}"
+        );
+
         let mut wipe = Frame::new((16, 16));
         wipe.sprite("new", 0.0, 0.0, 16.0, 16.0);
         wipe.wipe = Some(Wipe {

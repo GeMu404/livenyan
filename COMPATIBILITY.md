@@ -153,7 +153,7 @@ Diseño estable: **no** son bugs ni “hasta que haya 1:1”.
 | ID | Área | LM / ingenuo | livenyan | Por qué |
 |----|------|--------------|----------|---------|
 | I1 | Decode Movie/Cinema frames | Escalar en ffmpeg al tamaño lógico/pantalla (latencia alta) | Decode a **tamaño nativo**; escala en present/SDL | Menos CPU al abrir; letterbox/sharp ya escalan |
-| I2 | Present | Ventana GDI LiveMaker | El VM arma un `Frame` de quads. La textura se sube una vez; el present muestrea y no decodifica. Letterbox SDL3 + `scale_filter`. Escritorio: SDL GPU. Vita: el mismo `Frame` en SDL Renderer | Portabilidad / nitidez moderna. El decode queda en workers |
+| I2 | Present | Ventana GDI LiveMaker | El VM arma un `Frame` de quads. La textura se sube una vez; el present muestrea y no decodifica. Letterbox SDL3 + `scale_filter`. El present recorta al rectángulo del letterbox: un quad fuera del lienzo lógico no pinta las franjas. Escritorio: SDL GPU. Vita: el mismo `Frame` en SDL Renderer | Portabilidad / nitidez moderna. El decode queda en workers. En la ventana GDI lo que salía de pantalla no se veía |
 | I2b | Present nativo | Ventana a tamaño de monitor / GDI | `scale_filter=native`: ventana = lógico, sin HiDPI ni letterbox; el escalado lo hace LS/Magpie/Gamescope | Un solo escalado externo (sin doble upscale) |
 | I3 | Tipografía host | ＭＳ ゴシック | Noto CJK u otra si falta | Linux/Windows sin fuentes JP |
 | I4 | `TOSCREEN*` / coords | Espacio ventana Windows | Identidad en espacio lógico | El letterbox lo resuelve el present |

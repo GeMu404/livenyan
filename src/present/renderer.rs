@@ -98,6 +98,17 @@ impl RendererPresenter {
         let (bx, by, bw, bh) = crate::util::letterbox((out_w, out_h), frame.logical);
         let sx = (bw as f32) / frame.logical.0.max(1) as f32;
         let sy = (bh as f32) / frame.logical.1.max(1) as f32;
+        let Some(viewport) = super::frame::logical_viewport_clip(
+            frame.logical,
+            bx as f32,
+            by as f32,
+            sx,
+            sy,
+            out_w,
+            out_h,
+        ) else {
+            return Ok(());
+        };
         self.canvas.set_draw_color(Color::RGB(0, 0, 0));
         self.canvas.clear();
         for quad in &frame.quads {
@@ -139,16 +150,19 @@ impl RendererPresenter {
                 quad.dst[2] * sx,
                 quad.dst[3] * sy,
             );
-            if let Some(logical) = quad.clip {
-                let Some((cx, cy, cw, ch)) = super::frame::map_logical_clip(
+            let clip = match quad.clip {
+                Some(logical) => match super::frame::map_logical_clip(
                     logical, bx as f32, by as f32, sx, sy, out_w, out_h,
-                ) else {
-                    continue;
-                };
-                self.canvas.set_clip_rect(Rect::new(cx, cy, cw, ch));
-            } else {
-                self.canvas.set_clip_rect(None);
-            }
+                )
+                .and_then(|mapped| super::frame::intersect_clip(mapped, viewport))
+                {
+                    Some(hit) => hit,
+                    None => continue,
+                },
+                None => viewport,
+            };
+            self.canvas
+                .set_clip_rect(Rect::new(clip.0, clip.1, clip.2, clip.3));
             if quad.angle == 0.0 && !quad.flip_h && !quad.flip_v {
                 self.canvas
                     .copy(texture, src, dst)

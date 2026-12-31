@@ -420,6 +420,17 @@ impl GpuPresenter {
         let (bx, by, bw, bh) = crate::util::letterbox((out_w, out_h), frame.logical);
         let sx = (bw as f32) / frame.logical.0.max(1) as f32;
         let sy = (bh as f32) / frame.logical.1.max(1) as f32;
+        let Some(viewport) = super::frame::logical_viewport_clip(
+            frame.logical,
+            bx as f32,
+            by as f32,
+            sx,
+            sy,
+            out_w,
+            out_h,
+        ) else {
+            return Ok(());
+        };
         let mut vertices = Vec::new();
         let mut draws = Vec::new();
         for quad in &frame.quads {
@@ -454,11 +465,13 @@ impl GpuPresenter {
             let clip = match quad.clip {
                 Some(logical) => match super::frame::map_logical_clip(
                     logical, bx as f32, by as f32, sx, sy, out_w, out_h,
-                ) {
-                    Some((cx, cy, cw, ch)) => Some(Rect::new(cx, cy, cw, ch)),
+                )
+                .and_then(|mapped| super::frame::intersect_clip(mapped, viewport))
+                {
+                    Some((cx, cy, cw, ch)) => Rect::new(cx, cy, cw, ch),
                     None => continue,
                 },
-                None => None,
+                None => Rect::new(viewport.0, viewport.1, viewport.2, viewport.3),
             };
             let base = vertices.len();
             vertices.extend_from_slice(&[
@@ -493,7 +506,7 @@ impl GpuPresenter {
                     color: c,
                 },
             ]);
-            draws.push((quad.tex.clone(), quad.blend, clip, base as u32));
+            draws.push((quad.tex.clone(), quad.blend, Some(clip), base as u32));
         }
 
         let vertex_bytes = (vertices.len() * std::mem::size_of::<Vertex>()) as u32;
@@ -583,6 +596,18 @@ impl GpuPresenter {
         pass.draw_primitives(6, 1, 0, 0);
         let sx = (bw as f32) / frame.logical.0.max(1) as f32;
         let sy = (bh as f32) / frame.logical.1.max(1) as f32;
+        let Some(viewport) = super::frame::logical_viewport_clip(
+            frame.logical,
+            bx as f32,
+            by as f32,
+            sx,
+            sy,
+            out_w,
+            out_h,
+        ) else {
+            self.device.end_render_pass(pass);
+            return Ok(());
+        };
         pass.bind_fragment_samplers(
             0,
             &[TextureSamplerBinding::new()
@@ -599,7 +624,7 @@ impl GpuPresenter {
                 out_w,
                 out_h,
             )
-            else {
+            .and_then(|mapped| super::frame::intersect_clip(mapped, viewport)) else {
                 continue;
             };
             pass.set_scissor(Rect::new(x, y, w, h));
