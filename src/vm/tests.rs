@@ -3150,3 +3150,57 @@ fn gal_image_index_advances_with_present_clock() {
         vm.scene.get("logo").map(|object| object.anim.clone())
     );
 }
+
+#[test]
+fn changecg_keeps_createcg_center_tag_and_replaces_from_new_size() {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/evt14");
+    let data = GameData::open(&path).unwrap();
+    let assets = Arc::new(Assets::new(data, 2, 64));
+    let mut vm = Vm::new(
+        assets,
+        "ゲームメイン.lsb",
+        Options {
+            screen: (800, 600),
+            cinema_ms: 0.0,
+            text_cps: 0.0,
+            lookahead: 0,
+            trace: false,
+            trace_conds: false,
+            pick: None,
+            show_text: false,
+        },
+    )
+    .unwrap();
+    let create = [
+        "pic", "anim.gal", "NORMAL", "#1", "C", "C", "0", "1", "0", "0", "0", "", "1",
+    ]
+    .map(str::to_string);
+    vm.system_text_event("mb", "CREATECG", &create);
+    let created = vm.scene.get("pic").expect("CREATECG creates pic");
+    assert_eq!(created.str(Prop::TAG), "C,C");
+    assert_eq!(created.int(Prop::WIDTH, 0), 16);
+    assert_eq!(created.int(Prop::HEIGHT, 0), 8);
+    assert_eq!(created.int(Prop::LEFT, -1), (800 - 16) / 2);
+    assert_eq!(created.int(Prop::TOP, -1), (600 - 8) / 2);
+
+    let to_color = ["pic", "$000000", "NORMAL", "1", "500", "0", "0", "", "1"].map(str::to_string);
+    vm.system_text_event("mb", "CHANGECG", &to_color);
+    let boxed = vm.scene.get("pic").expect("CHANGECG keeps pic");
+    assert_eq!(boxed.str(Prop::TAG), "C,C");
+    assert_eq!(boxed.int(Prop::WIDTH, 0), 800);
+    assert_eq!(boxed.int(Prop::HEIGHT, 0), 600);
+    assert_eq!(boxed.int(Prop::LEFT, -1), 0);
+    assert_eq!(boxed.int(Prop::TOP, -1), 0);
+
+    let to_image = ["pic", "anim.gal", "REPEAT", "1", "500", "0", "0", "", "0"].map(str::to_string);
+    vm.system_text_event("mb", "CHANGECG", &to_image);
+    let changed = vm.scene.get("pic").expect("CHANGECG restores pic");
+    assert_eq!(changed.str(Prop::TAG), "C,C");
+    assert_eq!(changed.int(Prop::WIDTH, 0), 16);
+    assert_eq!(changed.int(Prop::HEIGHT, 0), 8);
+    assert_eq!(
+        (changed.int(Prop::LEFT, -1), changed.int(Prop::TOP, -1)),
+        ((800 - 16) / 2, (600 - 8) / 2),
+        "CHANGECG 500,0,0 must not park the CG at the origin"
+    );
+}

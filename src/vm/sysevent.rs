@@ -148,11 +148,78 @@ impl Vm {
         }
     }
 
+    /// `script.html` IMAGE: L/C/R y T/C/B, o un número. Omitido = C.
+    fn cg_axis(token: &str, screen: i64, size: i64, start: &str, end: &str) -> i64 {
+        if token.eq_ignore_ascii_case(start) {
+            0
+        } else if token.eq_ignore_ascii_case("C") {
+            (screen - size) / 2
+        } else if token.eq_ignore_ascii_case(end) {
+            screen - size
+        } else {
+            token.parse().unwrap_or(0)
+        }
+    }
+
+    fn cg_origin(tag: &str, sw: i64, sh: i64, w: i64, h: i64) -> (i64, i64) {
+        let mut parts = tag.split(',');
+        let x = parts.next().unwrap_or("").trim();
+        let y = parts.next().unwrap_or("").trim();
+        // El manejador LiveNovel, si el TAG no trae dos partes, usa C,C.
+        let (x, y) = if x.is_empty() || y.is_empty() {
+            ("C", "C")
+        } else {
+            (x, y)
+        };
+        (
+            Self::cg_axis(x, sw, w, "L", "R"),
+            Self::cg_axis(y, sh, h, "T", "B"),
+        )
+    }
+
+    fn cg_create_tag(args: &[String], color: bool) -> String {
+        if color {
+            // Caja de color del sistema LiveNovel: pantalla completa, TAG L,T.
+            return "L,T".into();
+        }
+        let axis = |i: usize| {
+            args.get(i)
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("C")
+        };
+        format!("{},{}", axis(4), axis(5))
+    }
+
+    fn place_cg_from_tag(&mut self, name: &str) {
+        let Some(obj) = self.scene.get(name) else {
+            return;
+        };
+        let tag = obj.str(Prop::TAG);
+        let (w, h) = (obj.int(Prop::WIDTH, 0), obj.int(Prop::HEIGHT, 0));
+        let (sw, sh) = (self.opts.screen.0 as i64, self.opts.screen.1 as i64);
+        let (x, y) = Self::cg_origin(&tag, sw, sh, w, h);
+        self.scene.set(name, Prop::LEFT, Value::Int(x));
+        self.scene.set(name, Prop::TOP, Value::Int(y));
+    }
+
+    fn cg_image_size(&self, src: &str) -> Option<(i64, i64)> {
+        if let Ok(Some(movie)) = self.load_lcm_movie(src) {
+            return Some((movie.width as i64, movie.height as i64));
+        }
+        self.assets
+            .data()
+            .resolve(src, IMAGE_EXTS)
+            .and_then(|r| self.assets.data().read_prefix(&r, 4096))
+            .and_then(|d| crate::gal::peek_size(&d))
+            .map(|(w, h)| (w as i64, h as i64))
+    }
+
     /// Eventos de sistema de LiveNovel incrustados en el texto ({CREATECG ...} etc.).
     /// CREATECG/CHANGECG crean imágenes y películas LiveCinema; otros eventos se registran.
     /// Argumentos observados de CREATECG: [nombre, fuente ("$RRGGBB" = color sólido), efecto,
     /// "#n", alineación H (L/C/R), alineación V (T/C/B), ?, ?, tiempo ms, ?, ?, "", ?, ?, ?, alfa].
-    /// Solo nombre, fuente, alineación y alfa se usan; el resto **sin verificar** (H7).
+    /// Se usan nombre, fuente, alineación, TAG y alfa; el resto **sin verificar** (H7).
     pub(crate) fn system_text_event(&mut self, boxname: &str, name: &str, args: &[String]) {
         log::debug!("system text event on {boxname}: {name} args {args:?}");
         match name {
@@ -261,6 +328,8 @@ impl Vm {
                 // Posiciones: CREATECG [0]=nombre [1]=fuente/$color [2]=efecto (NORMAL/WAIT...)
                 // [3]=#capa [4]=alin. H [5]=alin. V [8]=tiempo ms [15]=alfa (solo forma de 16 args).
                 // CHANGECG [0]=nombre [1]=fuente/$color [2]=efecto [4]=tiempo ms.
+                // CHANGECG no trae X/Y (`script.html` CHGIMG). El sistema LiveNovel guarda
+                // la alineación del CREATECG en TAG y recoloca con el tamaño nuevo.
                 // El resto **sin verificar** (H7): no se usa.
                 let num = |i: usize| args.get(i).and_then(|a| a.trim().parse::<f64>().ok());
                 let alpha = if name == "CREATECG" && args.len() >= 16 {
@@ -317,6 +386,7 @@ impl Vm {
                                         Value::Int(movie.height as i64),
                                     );
                                     self.start_lcm_movie(&obj, movie);
+                                    self.place_cg_from_tag(&obj);
                                     log::debug!(
                                         "CHANGECG {obj:?}: started LiveCinema image timeline"
                                     );
@@ -333,19 +403,30 @@ impl Vm {
                                 self.assets.request(&r);
                             }
                             self.scene.set(&obj, Prop::SOURCE, Value::Str(src.clone()));
+                            if let Some((iw, ih)) = self.cg_image_size(src) {
+                                self.scene.set(&obj, Prop::WIDTH, Value::Int(iw));
+                                self.scene.set(&obj, Prop::HEIGHT, Value::Int(ih));
+                            }
                             self.watch_anim(&obj, src);
                         }
                     }
+                    if color.is_some() {
+                        let (sw, sh) = (self.opts.screen.0 as i64, self.opts.screen.1 as i64);
+                        self.scene.set(&obj, Prop::WIDTH, Value::Int(sw));
+                        self.scene.set(&obj, Prop::HEIGHT, Value::Int(sh));
+                    }
+                    self.place_cg_from_tag(&obj);
                     log::debug!("CHANGECG {obj:?} -> {src:?}");
                     return;
                 }
-                // CHANGECG que cambia de imagen a color (o al revés): se recrea el objeto y se
-                // conserva su posición/prioridad/padre; el fundido va sobre el nuevo.
+                // CHANGECG que cambia de imagen a color (o al revés): se recrea el objeto
+                // y se conservan prioridad, padre y TAG. La posición sale del TAG y del
+                // tamaño nuevo, no de los args de CHANGECG.
                 let keep: Vec<(u8, Value)> = self
                     .scene
                     .get(&obj)
                     .map(|o| {
-                        [Prop::PRIORITY, Prop::PARENT]
+                        [Prop::PRIORITY, Prop::PARENT, Prop::TAG]
                             .iter()
                             .filter_map(|p| o.get(*p).map(|v| (*p, v.clone())))
                             .collect()
@@ -395,24 +476,35 @@ impl Vm {
                             log::warn!("{name}: image not found: {src:?}");
                         }
                         let (iw, ih) = size.map(|(w, h)| (w as i64, h as i64)).unwrap_or((sw, sh));
-                        let x = match args.get(4).map(|s| s.as_str()) {
-                            Some("C") => (sw - iw) / 2,
-                            Some("R") => sw - iw,
-                            _ => 0,
-                        };
-                        let y = match args.get(5).map(|s| s.as_str()) {
-                            Some("C") => (sh - ih) / 2,
-                            Some("B") => sh - ih,
-                            _ => 0,
-                        };
                         props.insert(Prop::SOURCE, Value::Str(src.clone()));
-                        props.insert(Prop::LEFT, Value::Int(x));
-                        props.insert(Prop::TOP, Value::Int(y));
                         props.insert(Prop::WIDTH, Value::Int(iw));
                         props.insert(Prop::HEIGHT, Value::Int(ih));
                         Kind::Image
                     }
                 };
+                let tag = if name == "CHANGECG" {
+                    props
+                        .get(&Prop::TAG)
+                        .map(|v| v.as_str().to_string())
+                        .filter(|t| !t.is_empty())
+                        .unwrap_or_else(|| "C,C".into())
+                } else {
+                    Self::cg_create_tag(args, color.is_some())
+                };
+                let (iw, ih) = (
+                    match props.get(&Prop::WIDTH) {
+                        Some(Value::Int(v)) => *v,
+                        _ => sw,
+                    },
+                    match props.get(&Prop::HEIGHT) {
+                        Some(Value::Int(v)) => *v,
+                        _ => sh,
+                    },
+                );
+                let (x, y) = Self::cg_origin(&tag, sw, sh, iw, ih);
+                props.insert(Prop::TAG, Value::Str(tag));
+                props.insert(Prop::LEFT, Value::Int(x));
+                props.insert(Prop::TOP, Value::Int(y));
                 log::debug!(
                     "{name} creates {kind:?} {obj:?} src={src:?} props {:?}",
                     props

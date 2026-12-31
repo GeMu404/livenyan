@@ -131,7 +131,7 @@ Dispatch: `system_text_event` en `src/vm/text_hist.rs`. Manual: `docs/livenovel/
 | MESON / MESOFF | `ok` | Visibilidad vía novel system | Solo ONNOTIFY | No hardcodear VISIBLE |
 | WAITPLAY | `ok` | Esperar efecto/obj | `wait_for` + click skip | |
 | PLAYMOVIE / STOPMOVIE | `ok` / `partial` | Vídeo inline | Objeto `ムービー` + ffmpeg | |
-| CREATECG / CHANGECG / DELETECG | `partial` | CG / color / alín | Subset de args | Resto **sin verificar** |
+| CREATECG / CHANGECG / DELETECG | `partial` | CG / color / alín | `CREATECG` coloca con X/Y (`script.html` IMAGE; omitido = C). `CHANGECG` no trae X/Y (`CHGIMG`): conserva el TAG del `CREATECG` y recoloca con el tamaño nuevo | Resto **sin verificar** (H7). El TAG y el recentrado salen del manejador de eventos LiveNovel |
 | PLAYSND / STOPSND | `ok` | SE/BGM canales | | |
 | TEXTSPD | `ok` / `partial` | TIME ms/char; ABSOLUTE | Override `text_char_ms` | Orden args **no confirmado**; relativo = **I8** |
 | TXSPF / TXSPN / TXSPS | `ok` | Fast / normal / slow | 0 ms / clear+256 / ×3 baseline | **I8** |
@@ -264,7 +264,7 @@ Cruce de este índice y de [`LIVEMAKER-INTERFACE-REFERENCE.md`](LIVEMAKER-INTERF
 | H4 | Cinema sin LCM usa milisegundos fijos (**temporal**, W3) | Duración del placeholder | Con LCM usable, el clip y el tiempo sustituyen el placeholder |
 | H5 | *(cerrado)* `GameSave` guarda escena, cabinets, pila y globals (`file.html`) | `GameLoad` restaura ese snapshot | Un slot `NySave103` sigue sin escena |
 | H6 | `IFDEF` / `IFNDEF` / `ENDIF` en el LSB son no-op (**no confirmado**, W7) | Esas ramas se ejecutan | Si el runtime los honra, la rama cortada deja de correr |
-| H7 | `CREATECG` / `CHANGECG` / `DELETECG`: subset de args; el resto **sin verificar** | Color, alineación y lo no leído | Esos args pasarían a pintar o colocar el CG |
+| H7 | `CREATECG` / `CHANGECG` / `DELETECG`: subset de args; el resto **sin verificar**. La alineación de `CHANGECG` ya no se lee de sus args: se conserva el TAG y se recoloca | Color, TAG y lo no leído | Un arg aún no leído pintaría o movería el CG de otra forma |
 | H8 | Orden de args de `TEXTSPD` **no confirmado** | Qué número es TIME y cuál ABSOLUTE | El ritmo cambia si el orden está cruzado. La curva 60 cps / ×3 es I8 y se queda |
 | H9 | Orden de args de `QUAKE` **no confirmado** | Qué valor es Q, W o B | El tipo de temblor se asigna a otro eje. El hash de Q es I9 y se queda |
 | H10 | `<PS>` / `{PAUSE}` + `<PG>` se funden (**inventado**). `<PG>` con `cur` vacío solo hace Clear (**experimento**, tras STOPSND). TextIns sin caracteres: `<PG>` solo Clear (**experimento**, logo y título) | Clic de página frente a Clear | Si el original pide clic, el logo o el mensaje esperan o avanzan solos |
