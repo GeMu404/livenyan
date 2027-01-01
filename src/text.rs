@@ -248,7 +248,7 @@ impl TextRenderer {
         items: &[TextItem],
         width: f32,
         px: f32,
-        images: &HashMap<String, Arc<crate::gal::Image>>,
+        images: &HashMap<String, (u32, u32)>,
     ) -> (f32, f32) {
         let (_, line_h) = self.line_metrics(px);
         let w = width.max(1.0);
@@ -270,10 +270,10 @@ impl TextRenderer {
                     }
                 }
                 TextItem::Image { source, .. } => {
-                    let Some(image) = images.get(source) else {
+                    let Some(&(image_w, image_h)) = images.get(source) else {
                         continue;
                     };
-                    let advance = inline_image_size(image, line_h).0;
+                    let advance = inline_image_size(image_w, image_h, line_h).0;
                     if x + advance > w && x > 0.0 {
                         x = 0.0;
                         y += line_h;
@@ -437,7 +437,7 @@ impl TextRenderer {
                 }
                 TextItem::Image { source, .. } => {
                     if let Some(image) = images.get(source) {
-                        let advance = inline_image_size(image, line_h).0;
+                        let advance = inline_image_size(image.w, image.h, line_h).0;
                         let line = line_widths.last_mut().unwrap();
                         if *line + advance > w as f32 && *line > 0.0 {
                             line_widths.push(advance);
@@ -529,7 +529,7 @@ impl TextRenderer {
                     let Some(image) = images.get(source) else {
                         continue;
                     };
-                    let (image_w, image_h) = inline_image_size(image, line_h);
+                    let (image_w, image_h) = inline_image_size(image.w, image.h, line_h);
                     if x + image_w > w as f32 && x > 0.0 {
                         line += 1;
                         x = line_offset(line);
@@ -560,12 +560,12 @@ impl TextRenderer {
     }
 }
 
-fn inline_image_size(image: &crate::gal::Image, line_height: f32) -> (f32, f32) {
-    if image.w == 0 || image.h == 0 {
+fn inline_image_size(image_w: u32, image_h: u32, line_height: f32) -> (f32, f32) {
+    if image_w == 0 || image_h == 0 {
         return (0.0, 0.0);
     }
-    let scale = (line_height / image.h as f32).min(1.0);
-    (image.w as f32 * scale, image.h as f32 * scale)
+    let scale = (line_height / image_h as f32).min(1.0);
+    (image_w as f32 * scale, image_h as f32 * scale)
 }
 
 fn inline_image_vertical_offset(align: u8, line_height: f32, image_height: f32) -> f32 {

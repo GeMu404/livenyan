@@ -758,6 +758,8 @@ pub fn run(
             start.elapsed().as_secs_f64() * 1000.0
         };
         let vm_update_started = Instant::now();
+        let seen: Vec<Obj> = vm.scene.draw_order().into_iter().cloned().collect();
+        adapter.publish_image_delays(&assets, &vm, &seen);
         let vm_steps = if language_picker_open {
             0
         } else {
@@ -851,6 +853,7 @@ pub fn run(
         adapter.warm_scripts(&assets, &vm);
         adapter.request_visible_frames(&assets, &vm, &ordered_objects);
         backend.pump(&adapter.store)?;
+        adapter.publish_image_delays(&assets, &vm, &ordered_objects);
         let picture_ready = adapter.picture_ready(&assets, &vm, &ordered_objects);
         if log::log_enabled!(log::Level::Debug) {
             let mut lag = 0usize;

@@ -11,20 +11,15 @@ pub(super) fn source_pixel_size(assets: &Assets, source: &str) -> Option<(u32, u
         return None;
     }
     let name = assets.data().resolve(source, IMAGE_EXTS)?;
-    if let Some(crate::assets::Asset::Image(image)) = assets.try_get(&name) {
-        return Some((image.w, image.h));
-    }
-    // Solo la cabecera. El decode del frame en este hilo retrasa el zoom.
-    let peeked = assets
+    // Solo la cabecera. Los píxeles los arma el store al presentar.
+    assets
         .data()
         .read_prefix(&name, 65536)
         .and_then(|bytes| crate::gal::peek_size(&bytes))
         .or_else(|| {
             let bytes = assets.data().read(&name).ok()?;
             crate::gal::peek_size(&bytes)
-        });
-    assets.request(&name);
-    peeked
+        })
 }
 
 impl Vm {

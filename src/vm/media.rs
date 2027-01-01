@@ -3,7 +3,7 @@ use super::{
     VideoFramePair, VideoPlayback, Vm, resolve_system_sound, video_pair_progress, volume_gain,
 };
 use crate::archive::GameData;
-use crate::assets::{Asset, IMAGE_EXTS};
+use crate::assets::IMAGE_EXTS;
 use crate::lsb::expr::Value;
 use crate::lsb::names::Prop;
 use crate::scene::{Anim, Kind, TextItem};
@@ -89,9 +89,14 @@ impl Vm {
         let mut images = HashMap::new();
         for item in &items {
             if let TextItem::Image { source, .. } = item
-                && let Some(Asset::Image(image)) = self.assets.try_get(source)
+                && let Some(name) = self.assets.data().resolve(source, IMAGE_EXTS)
+                && let Some(size) = self
+                    .assets
+                    .data()
+                    .read_prefix(&name, 65536)
+                    .and_then(|bytes| crate::gal::peek_size(&bytes))
             {
-                images.insert(source.clone(), image);
+                images.insert(source.clone(), size);
             }
         }
         let pen = self
@@ -625,16 +630,11 @@ impl Vm {
                 continue;
             };
             let (file, start) = (anim.source, anim.started);
-            // El reloj espera el GAL ya decodificado. El present no parsea el archivo.
-            let delays = match self.assets.try_get(&file) {
-                Some(Asset::Image(image)) => image.delays.clone(),
-                Some(_) => vec![],
-                None => continue,
+            // El reloj espera las duraciones. Los píxeles los arma el store.
+            let Some(delays) = self.assets.image_delays(&file) else {
+                continue;
             };
             if delays.len() < 2 {
-                if self.assets.try_get(&file).is_none() {
-                    continue;
-                }
                 if let Some(object) = self.scene.get_mut(&n) {
                     object.anim = None;
                 }

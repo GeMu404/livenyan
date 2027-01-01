@@ -1446,7 +1446,7 @@ impl Vm {
         if let Some(src) = self.scene.get(name).map(|o| o.str(Prop::SOURCE))
             && let Some(resolved) = self.assets.data().resolve(&src, crate::assets::IMAGE_EXTS)
         {
-            self.assets.request(&resolved);
+            let _ = self.assets.image_delays(&resolved);
         }
     }
 
@@ -1581,10 +1581,7 @@ impl Vm {
         let Some(resolved) = self.assets.data().resolve(&src, crate::assets::IMAGE_EXTS) else {
             return 0;
         };
-        let delays = match self.assets.try_get(&resolved) {
-            Some(crate::assets::Asset::Image(image)) => image.delays.clone(),
-            _ => Vec::new(),
-        };
+        let delays = self.assets.image_delays(&resolved).unwrap_or_default();
         if delays.len() < 2 {
             0
         } else {

@@ -1,5 +1,6 @@
-//! Caché de recursos con pool de hilos: decodifica GAL/audio/LSB en segundo plano
-//! y hace prefetch de lo que el script va a necesitar.
+//! Caché de recursos con pool de hilos: audio y LSB en segundo plano.
+//! Los píxeles de imagen los decodifica el almacén de present; aquí solo quedan
+//! las duraciones de frame que el reloj del VM necesita sin armar otra RGBA.
 
 use crate::archive::GameData;
 use crate::gal;
@@ -176,6 +177,8 @@ pub struct Stats {
 struct Shared {
     data: Arc<GameData>,
     slots: Mutex<(HashMap<String, Slot>, u64, usize)>, // (slots, reloj LRU, bytes)
+    delays: Mutex<HashMap<String, Vec<u32>>>,
+    delay_pending: Mutex<std::collections::HashSet<String>>,
     cv: Condvar,
     stats: Stats,
     cap_bytes: usize,
@@ -303,6 +306,8 @@ impl Assets {
         let sh = Arc::new(Shared {
             data,
             slots: Mutex::new((HashMap::new(), 0, 0)),
+            delays: Mutex::new(HashMap::new()),
+            delay_pending: Mutex::new(std::collections::HashSet::new()),
             cv: Condvar::new(),
             stats: Stats::default(),
             cap_bytes: cache_mb * 1024 * 1024,
@@ -341,6 +346,11 @@ impl Assets {
         if is_streamed_video(name) {
             return;
         }
+        // Un GAL/PNG lo decodifica el store. Pedirlo aquí duplicaba la RGBA.
+        if is_image(name) {
+            self.request_delays(name);
+            return;
+        }
         let mut g = self.sh.slots.lock().unwrap();
         if g.0.contains_key(name) {
             return;
@@ -352,6 +362,33 @@ impl Assets {
         } else {
             self.prefetch.send(name.to_string())
         };
+    }
+
+    fn request_delays(&self, name: &str) {
+        if self.sh.delays.lock().unwrap().contains_key(name) {
+            return;
+        }
+        let mut pending = self.sh.delay_pending.lock().unwrap();
+        if !pending.insert(name.to_string()) {
+            return;
+        }
+        drop(pending);
+        let _ = self.urgent.send(name.to_string());
+    }
+
+    /// Duraciones ya leídas. `None` mientras el worker todavía no terminó.
+    pub fn image_delays(&self, name: &str) -> Option<Vec<u32>> {
+        if let Some(delays) = self.sh.delays.lock().unwrap().get(name) {
+            return Some(delays.clone());
+        }
+        self.request_delays(name);
+        None
+    }
+
+    /// El store ya decodificó la imagen: el reloj usa esas duraciones y no relee el archivo.
+    pub fn note_image_delays(&self, name: &str, delays: Vec<u32>) {
+        let mut cache = self.sh.delays.lock().unwrap();
+        cache.entry(name.to_string()).or_insert(delays);
     }
 
     /// Pide decodificar en segundo plano (no bloquea). `name` debe ser canónico.
@@ -500,6 +537,20 @@ fn worker(sh: Arc<Shared>, urgent: Receiver<String>, prefetch: Receiver<String>)
                 recv(prefetch) -> n => match n { Ok(n) => n, Err(_) => return },
             },
         };
+        if is_image(&name) {
+            let delays = sh
+                .data
+                .read(&name)
+                .map(|raw| gal::peek_delays(&raw).unwrap_or_default())
+                .unwrap_or_default();
+            sh.delays
+                .lock()
+                .unwrap()
+                .entry(name.clone())
+                .or_insert(delays);
+            sh.delay_pending.lock().unwrap().remove(&name);
+            continue;
+        }
         let a = timed_decode(&sh, &name);
         store(&sh, &name, a.clone());
     }
@@ -600,6 +651,25 @@ mod tests {
             _ => panic!("wav"),
         }
         assert!(a.script("sub.lsb").is_some());
+    }
+
+    #[test]
+    fn image_prefetch_reads_delays_without_caching_pixels() {
+        let p = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/evt10");
+        let data = GameData::open(&p).unwrap();
+        let a = Assets::new(data, 1, 64);
+        a.prefetch("anim.gal");
+        let start = Instant::now();
+        let delays = loop {
+            if let Some(delays) = a.image_delays("anim.gal") {
+                break delays;
+            }
+            assert!(start.elapsed().as_millis() < 2000, "delays de anim.gal");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        assert_eq!(delays, vec![67, 233, 67]);
+        assert_eq!(a.cache_usage().0, 0);
+        assert!(a.try_get("anim.gal").is_none());
     }
 
     /// El caché (ruta del renderer) decodifica TODOS los frames de un GAL animado, con las

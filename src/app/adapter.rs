@@ -5,7 +5,7 @@ use super::scene::{
     draw_alpha, gal_animation_frame, motion_ignores_host_alpha, picture_present_floor,
     picture_source_needs_decode, waits_for_picture,
 };
-use crate::assets::{Asset, Assets, IMAGE_EXTS};
+use crate::assets::{Assets, IMAGE_EXTS};
 use crate::config::Config;
 use crate::interpolation::InterpolationMode;
 use crate::lsb::{CmdType, Prop, expr::Value};
@@ -149,7 +149,7 @@ impl Adapter {
                 for sprite in cinema.sprites_at(vm.now) {
                     let key = resolve_key(assets, vm, &sprite.media);
                     self.store.mark_needed(&key);
-                    let delays = self.animation_delays(assets, &key);
+                    let delays = self.animation_delays(&key);
                     if let Some(frame) = gal_animation_frame(&delays, sprite.shown_ms) {
                         self.store.request_frame(&key, frame);
                     }
@@ -194,7 +194,7 @@ impl Adapter {
                             .menu_starts
                             .entry(format!("{}:{i}", object.name))
                             .or_insert(vm.now);
-                        let delays = self.animation_delays(assets, &key);
+                        let delays = self.animation_delays(&key);
                         if let Some(frame) = gal_animation_frame(&delays, vm.now - started) {
                             self.store.request_frame(&key, frame);
                         }
@@ -205,14 +205,30 @@ impl Adapter {
         }
     }
 
-    fn animation_delays(&self, assets: &Assets, key: &str) -> Vec<u32> {
-        let delays = self.store.delays(key);
-        if delays.len() >= 2 {
-            return delays;
+    fn animation_delays(&self, key: &str) -> Vec<u32> {
+        self.store.delays(key)
+    }
+
+    /// Publica en la caché las duraciones que el store ya decodificó.
+    pub(super) fn publish_image_delays(&self, assets: &Assets, vm: &Vm, objects: &[Obj]) {
+        let mut names = vm.warm_image_names();
+        for object in objects {
+            for source in object_sources(vm, object) {
+                if !source.is_empty() {
+                    names.push(source);
+                }
+            }
+            if let Some(cinema) = vm.cinema(&object.name) {
+                for sprite in cinema.sprites_at(vm.now) {
+                    names.push(sprite.media);
+                }
+            }
         }
-        match assets.try_get(key) {
-            Some(Asset::Image(image)) if image.delays.len() >= 2 => image.delays.clone(),
-            _ => delays,
+        for source in names {
+            let key = resolve_key(assets, vm, &source);
+            if self.store.size(&key).is_some() || self.store.state(&key) == Ready::Failed {
+                assets.note_image_delays(&key, self.store.delays(&key));
+            }
         }
     }
 
@@ -388,7 +404,7 @@ impl Adapter {
                 let (movie_w, movie_h) = (cinema.movie.width, cinema.movie.height);
                 for sprite in sprites {
                     let key = resolve_key(assets, vm, &sprite.media);
-                    let delays = self.animation_delays(assets, &key);
+                    let delays = self.animation_delays(&key);
                     if let Some(frame_index) = gal_animation_frame(&delays, sprite.shown_ms) {
                         self.store.request_frame(&key, frame_index);
                     }
@@ -876,7 +892,7 @@ impl Adapter {
                             .menu_starts
                             .entry(format!("{}:{i}", object.name))
                             .or_insert(vm.now);
-                        let delays = self.animation_delays(assets, &key);
+                        let delays = self.animation_delays(&key);
                         if let Some(frame_index) = gal_animation_frame(&delays, vm.now - started) {
                             self.store.request_frame(&key, frame_index);
                         }
