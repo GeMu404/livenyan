@@ -9,15 +9,18 @@ Reproductor nativo (Rust + SDL3) de juegos LiveMaker. Interpreta LSB/VF, escena,
 
 ## Contenido del juego (estricto)
 
-Los juegos de prueba suelen tener contenido explícito. **Nunca** inspeccionar ni generar:
+Los juegos de prueba suelen tener contenido explícito. Los únicos assets que se pueden ver visualmente son los que el usuario manda explícitamente.
+
+**Nunca** inspeccionar ni generar:
 
 - Vídeo / clips WMV / frames de película
 - Imágenes GAL u otros gráficos del juego
 - Capturas del render normal
+- Previews del explorador de exe (`livenyan-explore`), salvo un asset que el usuario haya mandado
 
 **Permitido:** textos, scripts LSB, logs, dumps, fixtures sintéticos, y capturas/visualización solo con `--debug-layout` (wireframe).
 
-Si hace falta verificar layout visual: wireframe. Si hace falta ver un asset gráfico real: **preguntar al usuario** (él lo mira).
+Si hace falta verificar layout visual: wireframe. Si hace falta ver un asset gráfico real: el usuario lo manda, o lo mira él.
 
 ## Semántica LiveMaker (no inventar)
 
