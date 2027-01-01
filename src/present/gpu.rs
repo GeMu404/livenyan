@@ -1,16 +1,16 @@
 //! Backend SDL GPU. Un batch de quads por frame; la textura se muestrea, no se redecodifica.
 
-use super::frame::{Blend, Frame};
+use super::frame::{Blend, DRAW_DEBUG_NOT_READY, Frame};
 use super::store::Store;
 use sdl3::gpu::{
     BlendFactor, BlendOp, Buffer, BufferBinding, BufferRegion, BufferUsageFlags,
-    ColorTargetBlendState, ColorTargetDescription, ColorTargetInfo, CullMode, Device, FillMode,
-    Filter, GraphicsPipeline, GraphicsPipelineTargetInfo, LoadOp, PrimitiveType, RasterizerState,
-    Sampler, SamplerAddressMode, SamplerCreateInfo, SamplerMipmapMode, ShaderFormat, ShaderStage,
-    Fence, StoreOp, Texture, TextureCreateInfo, TextureFormat, TextureRegion, TextureSamplerBinding,
-    TextureTransferInfo, TextureType, TextureUsage, TransferBuffer, TransferBufferLocation,
-    TransferBufferUsage, VertexAttribute, VertexBufferDescription, VertexElementFormat,
-    VertexInputRate, VertexInputState,
+    ColorTargetBlendState, ColorTargetDescription, ColorTargetInfo, CullMode, Device, Fence,
+    FillMode, Filter, GraphicsPipeline, GraphicsPipelineTargetInfo, LoadOp, PrimitiveType,
+    RasterizerState, Sampler, SamplerAddressMode, SamplerCreateInfo, SamplerMipmapMode,
+    ShaderFormat, ShaderStage, StoreOp, Texture, TextureCreateInfo, TextureFormat, TextureRegion,
+    TextureSamplerBinding, TextureTransferInfo, TextureType, TextureUsage, TransferBuffer,
+    TransferBufferLocation, TransferBufferUsage, VertexAttribute, VertexBufferDescription,
+    VertexElementFormat, VertexInputRate, VertexInputState,
 };
 use sdl3::pixels::Color;
 use sdl3::rect::Rect;
@@ -434,31 +434,51 @@ impl GpuPresenter {
         let mut vertices = Vec::new();
         let mut draws = Vec::new();
         for quad in &frame.quads {
-            if !store.ready(&quad.tex) || !self.textures.contains_key(&quad.tex) {
+            let missing = !store.ready(&quad.tex) || !self.textures.contains_key(&quad.tex);
+            if missing {
                 store
                     .stats
                     .missing_quads
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            let placeholder = missing
+                && frame.draw_debug
+                && store.ready("solid")
+                && self.textures.contains_key("solid");
+            if missing && !placeholder {
                 continue;
             }
+            let tex = if placeholder {
+                "solid"
+            } else {
+                quad.tex.as_str()
+            };
             let x = bx as f32 + quad.dst[0] * sx;
             let y = by as f32 + quad.dst[1] * sy;
             let w = quad.dst[2] * sx;
             let h = quad.dst[3] * sy;
-            let [mut u0, mut v0, mut u1, mut v1] = quad.src;
-            if quad.flip_h {
+            let [mut u0, mut v0, mut u1, mut v1] = if placeholder {
+                [0.0, 0.0, 1.0, 1.0]
+            } else {
+                quad.src
+            };
+            if !placeholder && quad.flip_h {
                 std::mem::swap(&mut u0, &mut u1);
             }
-            if quad.flip_v {
+            if !placeholder && quad.flip_v {
                 std::mem::swap(&mut v0, &mut v1);
             }
-            let c = quad.color;
+            let c = if placeholder {
+                DRAW_DEBUG_NOT_READY
+            } else {
+                quad.color
+            };
             let corners = oriented_corners(
                 x,
                 y,
                 w,
                 h,
-                quad.angle,
+                if placeholder { 0.0 } else { quad.angle },
                 quad.center[0] * sx,
                 quad.center[1] * sy,
             );
@@ -506,7 +526,16 @@ impl GpuPresenter {
                     color: c,
                 },
             ]);
-            draws.push((quad.tex.clone(), quad.blend, Some(clip), base as u32));
+            draws.push((
+                tex.to_string(),
+                if placeholder {
+                    Blend::Alpha
+                } else {
+                    quad.blend
+                },
+                Some(clip),
+                base as u32,
+            ));
         }
 
         let vertex_bytes = (vertices.len() * std::mem::size_of::<Vertex>()) as u32;

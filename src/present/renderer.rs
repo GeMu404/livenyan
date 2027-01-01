@@ -1,6 +1,6 @@
 //! Backend SDL Renderer. Mismo `Frame` que el presenter GPU; en Vita es el único backend.
 
-use super::frame::{Blend, Frame};
+use super::frame::{Blend, DRAW_DEBUG_NOT_READY, Frame};
 use super::store::Store;
 use sdl3::pixels::{Color, PixelFormat};
 use sdl3::rect::Rect;
@@ -112,37 +112,60 @@ impl RendererPresenter {
         self.canvas.set_draw_color(Color::RGB(0, 0, 0));
         self.canvas.clear();
         for quad in &frame.quads {
-            let Some(texture) = self.textures.get_mut(&quad.tex) else {
+            let missing = !store.ready(&quad.tex) || !self.textures.contains_key(&quad.tex);
+            if missing {
                 store
                     .stats
                     .missing_quads
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                continue;
-            };
-            if !store.ready(&quad.tex) {
-                store
-                    .stats
-                    .missing_quads
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            let placeholder = missing
+                && frame.draw_debug
+                && store.ready("solid")
+                && self.textures.contains_key("solid");
+            if missing && !placeholder {
                 continue;
             }
-            texture.set_blend_mode(match quad.blend {
+            let tex = if placeholder {
+                "solid"
+            } else {
+                quad.tex.as_str()
+            };
+            let Some(texture) = self.textures.get_mut(tex) else {
+                continue;
+            };
+            let color = if placeholder {
+                DRAW_DEBUG_NOT_READY
+            } else {
+                quad.color
+            };
+            let blend = if placeholder {
+                Blend::Alpha
+            } else {
+                quad.blend
+            };
+            texture.set_blend_mode(match blend {
                 Blend::Alpha => BlendMode::Blend,
                 Blend::Add => BlendMode::Add,
             });
             texture.set_color_mod(
-                (quad.color[0] * 255.0) as u8,
-                (quad.color[1] * 255.0) as u8,
-                (quad.color[2] * 255.0) as u8,
+                (color[0] * 255.0) as u8,
+                (color[1] * 255.0) as u8,
+                (color[2] * 255.0) as u8,
             );
-            texture.set_alpha_mod((quad.color[3] * 255.0) as u8);
+            texture.set_alpha_mod((color[3] * 255.0) as u8);
             let tw = texture.width() as f32;
             let th = texture.height() as f32;
+            let src_uv = if placeholder {
+                [0.0, 0.0, 1.0, 1.0]
+            } else {
+                quad.src
+            };
             let src = Rect::new(
-                (quad.src[0] * tw).round() as i32,
-                (quad.src[1] * th).round() as i32,
-                (quad.src[2] * tw - quad.src[0] * tw).round().max(1.0) as u32,
-                (quad.src[3] * th - quad.src[1] * th).round().max(1.0) as u32,
+                (src_uv[0] * tw).round() as i32,
+                (src_uv[1] * th).round() as i32,
+                (src_uv[2] * tw - src_uv[0] * tw).round().max(1.0) as u32,
+                (src_uv[3] * th - src_uv[1] * th).round().max(1.0) as u32,
             );
             let dst = FRect::new(
                 bx as f32 + quad.dst[0] * sx,
@@ -163,7 +186,7 @@ impl RendererPresenter {
             };
             self.canvas
                 .set_clip_rect(Rect::new(clip.0, clip.1, clip.2, clip.3));
-            if quad.angle == 0.0 && !quad.flip_h && !quad.flip_v {
+            if placeholder || (quad.angle == 0.0 && !quad.flip_h && !quad.flip_v) {
                 self.canvas
                     .copy(texture, src, dst)
                     .map_err(|e| e.to_string())?;

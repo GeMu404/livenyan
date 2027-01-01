@@ -118,6 +118,7 @@ pub fn run(
     t0: Instant,
     snapshot: Option<(u64, std::path::PathBuf)>,
     debug_layout: bool,
+    draw_debug: bool,
 ) -> Result<(), String> {
     let default_interpolation = if cfg.window.interpolate_animations {
         InterpolationMode::Crossfade
@@ -912,6 +913,7 @@ pub fn run(
                 &cfg,
                 (lw, lh),
                 debug_layout,
+                draw_debug,
                 interpolation_mode,
                 text_scale,
                 menu_hover,

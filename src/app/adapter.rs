@@ -9,7 +9,7 @@ use crate::assets::{Assets, IMAGE_EXTS};
 use crate::config::Config;
 use crate::interpolation::InterpolationMode;
 use crate::lsb::{CmdType, Prop, expr::Value};
-use crate::present::{Blend, Frame, Quad, Ready, Store, Wipe};
+use crate::present::{Blend, DRAW_DEBUG_NO_SIZE, Frame, Quad, Ready, Store, Wipe};
 use crate::scene::{Kind, Obj, TextItem, brightness_draw};
 use crate::slider::{
     SliderPart, cg_caption_places, gauge_cell_len, gauge_fill_span, gauge_fraction, slider_size,
@@ -24,6 +24,7 @@ pub(super) struct Adapter {
     texts: HashMap<String, (u64, String)>,
     menu_starts: HashMap<String, f64>,
     solid_ready: bool,
+    draw_debug: bool,
 }
 
 impl Adapter {
@@ -41,6 +42,7 @@ impl Adapter {
             texts: HashMap::new(),
             menu_starts: HashMap::new(),
             solid_ready: false,
+            draw_debug: false,
         }
     }
 
@@ -82,6 +84,15 @@ impl Adapter {
         if let Ok(bytes) = assets.data().read(&name) {
             self.store.prepare_prefetch(&name, bytes.into());
         }
+    }
+
+    fn mark_no_size(&self, frame: &mut Frame, x: f32, y: f32, w: f32, h: f32) {
+        if !self.draw_debug {
+            return;
+        }
+        let w = if w > 0.0 { w } else { 32.0 };
+        let h = if h > 0.0 { h } else { 32.0 };
+        frame.solid(x, y, w, h, DRAW_DEBUG_NO_SIZE);
     }
 
     fn need_source(&self, assets: &Assets, vm: &Vm, src: &str) {
@@ -302,6 +313,7 @@ impl Adapter {
         cfg: &Config,
         logical: (u32, u32),
         debug_layout: bool,
+        draw_debug: bool,
         interpolation_mode: InterpolationMode,
         text_scale: f32,
         menu_hover: usize,
@@ -310,7 +322,9 @@ impl Adapter {
         if !self.solid_ready && self.store.state("solid") != Ready::Missing {
             self.solid_ready = true;
         }
+        self.draw_debug = draw_debug && !debug_layout;
         let mut frame = Frame::new(logical);
+        frame.draw_debug = self.draw_debug;
         let mut drawn = Vec::new();
         let mut font = font;
         for (z, object) in objects.iter().enumerate() {
@@ -409,6 +423,17 @@ impl Adapter {
                         self.store.request_frame(&key, frame_index);
                     }
                     let Some((iw, ih)) = self.store.size(&key) else {
+                        let (fw, fh) = sprite
+                            .clip
+                            .map(|(_, _, cw, ch)| (cw, ch))
+                            .unwrap_or((32.0, 32.0));
+                        self.mark_no_size(
+                            &mut frame,
+                            x as f32 + sprite.x,
+                            y as f32 + sprite.y,
+                            fw * sprite.scale_x,
+                            fh * sprite.scale_y,
+                        );
                         continue;
                     };
                     let (src_uv, clip_x, clip_y, src_w, src_h) =
@@ -525,10 +550,8 @@ impl Adapter {
                     let key = resolve_key(assets, vm, &src);
                     let mut frame_index = object.display_frame();
                     if interpolation_mode != InterpolationMode::Off
-                        && let Some((current, next, progress)) = vm.animation_frame_blend(
-                            &object.name,
-                            &self.animation_delays(assets, &key),
-                        )
+                        && let Some((current, next, progress)) =
+                            vm.animation_frame_blend(&object.name, &self.animation_delays(&key))
                     {
                         frame_index = current;
                         if progress > 0.0 && next != current {
@@ -540,6 +563,13 @@ impl Adapter {
                     }
                     self.store.request_frame(&key, frame_index);
                     let Some((iw, ih)) = self.store.size(&key) else {
+                        self.mark_no_size(
+                            &mut frame,
+                            x as f32,
+                            y as f32,
+                            object.int(Prop::WIDTH, 0) as f32,
+                            object.int(Prop::HEIGHT, 0) as f32,
+                        );
                         continue;
                     };
                     let ow = object.int(Prop::WIDTH, 0);
@@ -622,10 +652,8 @@ impl Adapter {
                     }
                     if object.kind != Kind::Tile
                         && interpolation_mode == InterpolationMode::Crossfade
-                        && let Some((_, next, progress)) = vm.animation_frame_blend(
-                            &object.name,
-                            &self.animation_delays(assets, &key),
-                        )
+                        && let Some((_, next, progress)) =
+                            vm.animation_frame_blend(&object.name, &self.animation_delays(&key))
                         && progress > 0.0
                         && next != frame_index
                         && self.store.state(&format!("{key}#blend")) != Ready::Missing
@@ -696,6 +724,13 @@ impl Adapter {
                 }
                 Kind::Movie => {
                     let Some(video) = vm.video_frame_pair(&object.name, vm.now) else {
+                        self.mark_no_size(
+                            &mut frame,
+                            x as f32,
+                            y as f32,
+                            object.int(Prop::WIDTH, 0) as f32,
+                            object.int(Prop::HEIGHT, 0) as f32,
+                        );
                         continue;
                     };
                     let pixels = if video.progress < 1.0 {
@@ -741,6 +776,13 @@ impl Adapter {
                 }
                 Kind::Fire => {
                     let Some((fw, fh, rgba)) = vm.fire_frame(&object.name) else {
+                        self.mark_no_size(
+                            &mut frame,
+                            x as f32,
+                            y as f32,
+                            object.int(Prop::WIDTH, 0) as f32,
+                            object.int(Prop::HEIGHT, 0) as f32,
+                        );
                         continue;
                     };
                     let id = format!("fire:{}", object.name);
@@ -768,6 +810,13 @@ impl Adapter {
                     let src = object.str(Prop::SOURCE);
                     let key = resolve_key(assets, vm, &src);
                     let Some((iw, ih)) = self.store.size(&key) else {
+                        self.mark_no_size(
+                            &mut frame,
+                            x as f32,
+                            y as f32,
+                            object.int(Prop::WIDTH, 0) as f32,
+                            object.int(Prop::HEIGHT, 0) as f32,
+                        );
                         continue;
                     };
                     for sprite in vm.particles_of(&object.name) {
@@ -977,6 +1026,15 @@ impl Adapter {
         let src = object.str(Prop::SOURCE);
         let key = resolve_key(assets, vm, &src);
         let Some((iw, ih)) = self.store.size(&key) else {
+            if !src.is_empty() {
+                self.mark_no_size(
+                    frame,
+                    x as f32,
+                    y as f32,
+                    object.int(Prop::WIDTH, 0) as f32,
+                    object.int(Prop::HEIGHT, 0) as f32,
+                );
+            }
             return;
         };
         let horizontal = object.int(Prop::ORIENTATION, 0) == 0;
@@ -1051,6 +1109,15 @@ impl Adapter {
         let src = object.str(Prop::SOURCE);
         let key = resolve_key(assets, vm, &src);
         let Some((sheet_w, sheet_h)) = self.store.size(&key) else {
+            if !src.is_empty() {
+                self.mark_no_size(
+                    frame,
+                    x as f32,
+                    y as f32,
+                    object.int(Prop::WIDTH, 0) as f32,
+                    object.int(Prop::HEIGHT, 0) as f32,
+                );
+            }
             return;
         };
         let glyph_w = object.int(Prop::GLYPHWIDTH, 0).max(0) as u32;
@@ -1117,7 +1184,23 @@ impl Adapter {
         );
         let (width, height) = (size.width, size.height);
         if width == 0 || height == 0 {
+            self.mark_no_size(
+                frame,
+                x as f32,
+                y as f32,
+                object.int(Prop::WIDTH, 0) as f32,
+                object.int(Prop::HEIGHT, 0) as f32,
+            );
             return;
+        }
+        if !object.str(Prop::SOURCE).is_empty() && bar_size.is_none() {
+            self.mark_no_size(frame, x as f32, y as f32, width as f32, height as f32);
+        }
+        if !object.str(Prop::THUMBSOURCE).is_empty() && thumb_size.is_none() {
+            self.mark_no_size(frame, x as f32, y as f32, width as f32, height as f32);
+        }
+        if !object.str(Prop::BUTTONSOURCE).is_empty() && button_size.is_none() {
+            self.mark_no_size(frame, x as f32, y as f32, width as f32, height as f32);
         }
         let state = vm.slider_visual_state(&object.name);
         let min = object.int(Prop::MIN, 0) as f64;
@@ -1301,6 +1384,7 @@ impl Adapter {
         }
         let key = resolve_key(assets, vm, src);
         let Some((iw, ih)) = self.store.size(&key) else {
+            self.mark_no_size(frame, x as f32, y as f32, 0.0, 0.0);
             return;
         };
         let src_uv = if let Some((cl, ct, cw, ch)) = clip_src {

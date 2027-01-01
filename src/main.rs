@@ -60,6 +60,9 @@ struct Cli {
     /// Dibuja solo contornos y etiquetas de objetos, sin sprites ni animaciones.
     #[arg(long)]
     debug_layout: bool,
+    /// Render normal; un quad sin tamaño o aún no listo en GPU se pinta de color.
+    #[arg(long)]
+    draw_debug: bool,
     /// Archivo de configuración (por defecto $XDG_CONFIG_HOME/livenyan/config.toml).
     #[arg(long)]
     config: Option<PathBuf>,
@@ -288,7 +291,17 @@ fn real_main(cli: Cli, t0: Instant) -> Result<(), String> {
             game.translations_dir().display()
         );
     }
-    let r = livenyan::app::run(game, cfg, assets, vm, languages, t0, snap, cli.debug_layout);
+    let r = livenyan::app::run(
+        game,
+        cfg,
+        assets,
+        vm,
+        languages,
+        t0,
+        snap,
+        cli.debug_layout,
+        cli.draw_debug,
+    );
     // Salir de verdad aunque queden hilos de decodificación/audio vivos
     if let Err(e) = &r {
         eprintln!("error: {e}");

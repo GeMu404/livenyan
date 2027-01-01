@@ -57,6 +57,7 @@ livenyan --dump-lsb juego.exe 00000001.lsb
 livenyan --dump-texts ./traduccion juego.exe
 livenyan --trace --steps 20000 juego.exe
 livenyan juego.exe --debug-layout
+livenyan juego.exe --draw-debug
 livenyan juego.exe --fps-meter
 ```
 
@@ -83,6 +84,10 @@ IDs de otros tipos de texto se ignoran.
 `--debug-layout` dibuja cajas por tipo de objeto y los límites de
 botones `.lpm`. Oculta imágenes y animaciones. El texto del juego
 sigue en sus cajas, con el mismo formato que el render normal.
+
+`--draw-debug` renderiza normal. Si se pide un dibujo y el store aún
+no tiene tamaño, pinta un cuadro magenta. Si el tamaño ya está y la
+textura todavía no está en GPU, pinta un cuadro amarillo.
 
 Los `Movie` prefieren `{stem}.gal` (GaleX, sin proceso). Si no hay, el WMV
 se decodifica con `ffmpeg` en el `PATH`.

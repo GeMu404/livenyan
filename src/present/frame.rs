@@ -25,11 +25,17 @@ pub struct Wipe {
     pub rects: Vec<[i32; 4]>,
 }
 
+/// `--draw-debug`: el quad se pidió y la textura aún no está en GPU.
+pub const DRAW_DEBUG_NOT_READY: [f32; 4] = [1.0, 0.85, 0.0, 0.9];
+/// `--draw-debug`: el quad se pidió y el store todavía no tiene tamaño.
+pub const DRAW_DEBUG_NO_SIZE: [f32; 4] = [1.0, 0.0, 0.85, 0.9];
+
 #[derive(Clone, Debug, Default)]
 pub struct Frame {
     pub logical: (u32, u32),
     pub quads: Vec<Quad>,
     pub wipe: Option<Wipe>,
+    pub draw_debug: bool,
 }
 
 /// Recorte en píxeles del target. SDL GPU exige `x + w` y `y + h` dentro del target.
@@ -114,6 +120,7 @@ impl Frame {
             logical,
             quads: Vec::new(),
             wipe: None,
+            draw_debug: false,
         }
     }
 

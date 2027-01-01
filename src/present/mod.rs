@@ -13,7 +13,7 @@ mod gpu;
 mod demo;
 
 pub use atlas::GlyphAtlas;
-pub use frame::{Blend, Frame, Quad, Wipe};
+pub use frame::{Blend, DRAW_DEBUG_NO_SIZE, DRAW_DEBUG_NOT_READY, Frame, Quad, Wipe};
 pub use renderer::RendererPresenter;
 pub use stats::StatsSnapshot;
 pub use store::{Ready, Store};
@@ -120,6 +120,39 @@ mod tests {
         assert!(stats.uploads >= 2);
         assert_eq!(stats.cpu_pixel_bytes, 0);
         assert_eq!(stats.readbacks, 2);
+    }
+
+    #[test]
+    fn draw_debug_paints_a_missing_quad_yellow() {
+        let _guard = GPU_TEST.lock().unwrap();
+        let store = Store::new(1, 8 << 20, 8 << 20);
+        store.prepare_rgba("solid", 1, 1, vec![255, 255, 255, 255]);
+        let mut gpu = match GpuPresenter::offscreen() {
+            Ok(gpu) => gpu,
+            Err(error) if error.contains("No GPU") || error.contains("gpu") => {
+                eprintln!("skip gpu probe: {error}");
+                return;
+            }
+            Err(error) => panic!("{error}"),
+        };
+        let start = std::time::Instant::now();
+        while !store.ready("solid") {
+            gpu.pump_uploads(&store).expect("upload solid");
+            if start.elapsed().as_secs() > 3 {
+                panic!("solid upload timed out");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let mut frame = Frame::new((16, 16));
+        frame.draw_debug = true;
+        frame.sprite("missing", 0.0, 0.0, 16.0, 16.0);
+        let pixels = gpu
+            .render_offscreen(&store, &frame, 16, 16)
+            .expect("draw debug");
+        let i = (8 * 16 + 8) * 4;
+        let px = [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]];
+        assert!(px[0] > 180 && px[1] > 140 && px[2] < 40, "amarillo {px:?}");
+        assert!(store.snapshot().missing_quads >= 1);
     }
 
     #[test]
@@ -494,7 +527,11 @@ mod tests {
                 crate::gal::encode_galex_rgba(8, 8, &red).unwrap(),
                 false,
             ),
-            ("png", encode_still(image::ImageFormat::Png, 8, 8, &red), false),
+            (
+                "png",
+                encode_still(image::ImageFormat::Png, 8, 8, &red),
+                false,
+            ),
             (
                 "jpeg",
                 encode_still(image::ImageFormat::Jpeg, 8, 8, &red),
