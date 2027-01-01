@@ -658,20 +658,68 @@ impl Movie {
             .collect()
     }
 
-    /// Último clip de imagen que llega al final de la línea, si lo hay.
-    /// `REPEAT` repite ese tramo; los clips anteriores no vuelven.
-    /// Un cine solo de texto no entra aquí y la línea se repite entera.
-    pub fn image_tail_loop(&self) -> Option<(u32, u32)> {
-        let clip = self.clips.iter().rev().find(|clip| {
-            matches!(clip.content, TrackContent::Image(_))
-                && clip.start.saturating_add(clip.duration) >= self.duration_frames
-        })?;
-        let len = if clip.period > 0 {
-            clip.period
-        } else {
-            clip.duration
-        };
-        (len > 0).then_some((clip.start, len))
+    /// Tramo que `REPEAT` vuelve a recorrer. Si el final retoma una fuente
+    /// ya vista, ese final sigue y lo anterior no se rebobina. Si el último
+    /// clip estrena fuente, la línea entera. **experimento** test2; el manual
+    /// solo dice repetición.
+    pub fn repeat_span(&self) -> Option<(u32, u32)> {
+        let end = self.duration_frames;
+        if end == 0 {
+            return None;
+        }
+        let images: Vec<&Track> = self
+            .clips
+            .iter()
+            .filter(|clip| matches!(clip.content, TrackContent::Image(_)))
+            .collect();
+        if images.is_empty() {
+            return None;
+        }
+        let ending: Vec<&Track> = images
+            .iter()
+            .copied()
+            .filter(|clip| clip.start.saturating_add(clip.duration) >= end)
+            .collect();
+        if ending.is_empty() {
+            return None;
+        }
+        let mut suffix = ending.iter().map(|clip| clip.start).min().unwrap_or(end);
+        let ending_sources: Vec<&str> = ending
+            .iter()
+            .filter_map(|clip| match &clip.content {
+                TrackContent::Image(src) => Some(src.as_str()),
+                _ => None,
+            })
+            .collect();
+        loop {
+            let mut grew = false;
+            for clip in &images {
+                let clip_end = clip.start.saturating_add(clip.duration);
+                let TrackContent::Image(src) = &clip.content else {
+                    continue;
+                };
+                if clip_end == suffix
+                    && clip.start < suffix
+                    && ending_sources.iter().any(|ending| *ending == src)
+                {
+                    suffix = clip.start;
+                    grew = true;
+                }
+            }
+            if !grew {
+                break;
+            }
+        }
+        let seen_before = ending_sources.iter().any(|ending| {
+            images.iter().any(|clip| {
+                let clip_end = clip.start.saturating_add(clip.duration);
+                clip_end <= suffix
+                    && matches!(&clip.content, TrackContent::Image(src) if src == ending)
+            })
+        });
+        let start = if seen_before { suffix } else { 0 };
+        let len = end.saturating_sub(start);
+        (len > 0).then_some((start, len))
     }
 
     pub fn sprites_at(&self, elapsed_ms: f64) -> Vec<Sprite> {
@@ -1176,7 +1224,7 @@ mod tests {
     }
 
     #[test]
-    fn image_playlist_repeat_keeps_the_last_clip() {
+    fn image_playlist_samples_each_clip_on_its_start() {
         let clip = |start: u32, dur: u32, name: &str| Track {
             previous: None,
             start,
@@ -1207,12 +1255,64 @@ mod tests {
             duration_frames: 160,
             clips: vec![clip(0, 96, "a.gal"), clip(96, 64, "b.gal")],
         };
-        assert_eq!(movie.image_tail_loop(), Some((96, 64)));
         assert_eq!(movie.sprites_at(0.0)[0].media, "a.gal");
         assert_eq!(movie.sprites_at(0.0)[0].shown_ms, 0.0);
         let into_b = 96.0 * 1000.0 / 60.0;
         assert_eq!(movie.sprites_at(into_b)[0].media, "b.gal");
         assert!(movie.sprites_at(into_b)[0].shown_ms < 1.0);
+        assert_eq!(movie.repeat_span(), Some((0, 160)));
+    }
+
+    #[test]
+    fn repeat_span_keeps_a_returning_tail_and_replays_a_new_ending() {
+        let clip = |start: u32, dur: u32, name: &str| Track {
+            previous: None,
+            start,
+            duration: dur,
+            order: 1,
+            pivot: [0, 0],
+            position_start: [0, 0],
+            position_end: [0, 0],
+            position_curve: [0, 0],
+            scale_x: [1.0, 1.0],
+            scale_y: [1.0, 1.0],
+            scale_curve: [0, 0],
+            opacity_start: 255,
+            opacity_end: 255,
+            angle: [0.0, 0.0],
+            angle_curve: 0,
+            clip_origin: [[0, 0], [0, 0]],
+            clip_size: [[0, 0], [0, 0]],
+            clip_curve: [0, 0],
+            period: dur,
+            flags: [false, false, false],
+            name: String::new(),
+            content: TrackContent::Image(name.into()),
+        };
+        let returning = Movie {
+            width: 8,
+            height: 8,
+            duration_frames: 40,
+            clips: vec![
+                clip(0, 8, "click.gal"),
+                clip(8, 8, "idle.gal"),
+                clip(16, 8, "blink.gal"),
+                clip(24, 8, "idle.gal"),
+                clip(32, 8, "idle.gal"),
+            ],
+        };
+        assert_eq!(returning.repeat_span(), Some((24, 16)));
+        let fresh_end = Movie {
+            width: 8,
+            height: 8,
+            duration_frames: 24,
+            clips: vec![
+                clip(0, 8, "idle.gal"),
+                clip(8, 8, "idle.gal"),
+                clip(16, 8, "blink.gal"),
+            ],
+        };
+        assert_eq!(fresh_end.repeat_span(), Some((0, 24)));
     }
 
     fn push_image_clip(out: &mut Vec<u8>, previous: i32, duration: i32, start: i32, media: &str) {

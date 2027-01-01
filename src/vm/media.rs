@@ -953,9 +953,8 @@ impl Vm {
             .scene
             .get(object)
             .is_some_and(|o| o.get(Prop::REPEAT).is_some_and(Value::truthy));
-        // REPEAT en un GAL: bucle de frames. En un LCM de imágenes, los clips
-        // anteriores se reproducen una vez y el último sigue (playhead_ms).
-        // Un LCM de texto repite la línea entera. No es el reloj de los menús.
+        // REPEAT en un GAL: bucle de frames. En un LCM, playhead_ms elige
+        // el tramo que vuelve. No es el reloj de los menús.
         let (mw, mh) = (movie.width, movie.height);
         self.clocks.insert(
             object.to_string(),
@@ -1172,7 +1171,7 @@ mod tests {
     }
 
     #[test]
-    fn repeating_image_cinema_keeps_the_last_gal() {
+    fn repeating_image_cinema_rewinds_the_whole_line() {
         use super::CinemaPlayback;
         use crate::lcm::{Movie, Track, TrackContent};
 
@@ -1220,9 +1219,31 @@ mod tests {
         assert_eq!(paused.sprites_at(80.0)[0].media, "a.gal");
         paused.apply_pause(false, 80.0);
         assert_eq!(paused.sprites_at(80.0)[0].media, "a.gal");
-        let late = 96.0 * frame + 64.0 * frame * 2.0 + 10.0;
+        let late = 160.0 * frame + 10.0;
         let sprite = &playback.sprites_at(late)[0];
-        assert_eq!(sprite.media, "b.gal");
-        assert!(sprite.shown_ms < 64.0 * frame);
+        assert_eq!(sprite.media, "a.gal");
+        assert!(sprite.shown_ms < 20.0);
+
+        let returning = CinemaPlayback {
+            movie: Movie {
+                width: 8,
+                height: 8,
+                duration_frames: 40,
+                clips: vec![
+                    clip(0, 8, "click.gal"),
+                    clip(8, 8, "idle.gal"),
+                    clip(16, 8, "blink.gal"),
+                    clip(24, 16, "idle.gal"),
+                ],
+            },
+            started_at: 0.0,
+            duration_ms: 40.0 * frame,
+            repeat: true,
+            last_sound_frame: -1,
+            paused_at: None,
+        };
+        assert_eq!(returning.sprites_at(10.0)[0].media, "click.gal");
+        let after = returning.sprites_at(40.0 * frame + 10.0);
+        assert_eq!(after[0].media, "idle.gal");
     }
 }
