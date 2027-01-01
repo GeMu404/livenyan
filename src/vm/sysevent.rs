@@ -191,6 +191,27 @@ impl Vm {
         format!("{},{}", axis(4), axis(5))
     }
 
+    fn finish_changecg(&mut self, obj: &str, args: &[String], time: f64) {
+        if args.get(2).is_some_and(|effect| effect == "REPEAT") {
+            self.scene.set(obj, Prop::REPEAT, Value::Bool(true));
+        }
+        if time > 0.0 {
+            self.scene.set(obj, Prop::ALPHA, Value::Int(0));
+            self.scene.add_motion(Motion {
+                name: None,
+                obj: obj.to_string(),
+                prop: Prop::ALPHA,
+                from: 0.0,
+                to: 255.0,
+                start: self.now,
+                dur: time,
+                ease: crate::scene::MotionEase::Linear,
+                paused: false,
+                paused_at: None,
+            });
+        }
+    }
+
     fn place_cg_from_tag(&mut self, name: &str) {
         let Some(obj) = self.scene.get(name) else {
             return;
@@ -361,11 +382,23 @@ impl Vm {
                     args.get(2),
                     if wait { " (WAIT)" } else { "" }
                 );
-                if name == "CHANGECG"
-                    && self.scene.get(&obj).is_some()
-                    && (color.is_none()
-                        == (self.scene.get(&obj).map(|o| o.kind) == Some(Kind::Image)))
-                {
+                if name == "CHANGECG" && self.scene.get(&obj).is_some() {
+                    // `script.html` CHGIMG cambia la imagen que ya está en pantalla.
+                    // Recrear con `scene.create` deja el visual anterior como `nombre_2`
+                    // y el nuevo nace delante: el CG de atrás tapa al que se creó en medio.
+                    let want = if color.is_some() {
+                        Kind::Box
+                    } else {
+                        Kind::Image
+                    };
+                    if self.scene.get(&obj).map(|o| o.kind) != Some(want) {
+                        self.clear_clock(&obj);
+                        self.scene.set_kind(&obj, want);
+                        if want == Kind::Box {
+                            self.scene
+                                .set(&obj, Prop::SOURCE, Value::Str(String::new()));
+                        }
+                    }
                     match color {
                         Some(c) => {
                             let tc = ((c & 0xFF) << 16) | (c & 0xFF00) | ((c >> 16) & 0xFF);
@@ -387,6 +420,7 @@ impl Vm {
                                     );
                                     self.start_lcm_movie(&obj, movie);
                                     self.place_cg_from_tag(&obj);
+                                    self.finish_changecg(&obj, args, time);
                                     log::debug!(
                                         "CHANGECG {obj:?}: started LiveCinema image timeline"
                                     );
@@ -416,12 +450,12 @@ impl Vm {
                         self.scene.set(&obj, Prop::HEIGHT, Value::Int(sh));
                     }
                     self.place_cg_from_tag(&obj);
+                    self.finish_changecg(&obj, args, time);
                     log::debug!("CHANGECG {obj:?} -> {src:?}");
                     return;
                 }
-                // CHANGECG que cambia de imagen a color (o al revés): se recrea el objeto
-                // y se conservan prioridad, padre y TAG. La posición sale del TAG y del
-                // tamaño nuevo, no de los args de CHANGECG.
+                // CHANGECG sin objeto previo: se crea como CREATECG.
+                // La posición sale del TAG y del tamaño nuevo, no de los args de CHANGECG.
                 let keep: Vec<(u8, Value)> = self
                     .scene
                     .get(&obj)

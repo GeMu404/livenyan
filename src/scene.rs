@@ -707,6 +707,17 @@ impl Scene {
         self.live_mut(name)
     }
 
+    /// Cambia el tipo sin recrear: `CHANGECG` conserva el orden de dibujo.
+    /// `script.html` CHGIMG cambia el archivo de la imagen que ya está en pantalla.
+    pub fn set_kind(&mut self, name: &str, kind: Kind) {
+        if let Some(object) = self.get_mut(name) {
+            object.kind = kind;
+            object.cmd = cmd_from_kind(kind);
+            object.anim = None;
+            object.frame = 0;
+        }
+    }
+
     pub fn set(&mut self, name: &str, prop: u8, v: Value) -> bool {
         match self.get_mut(name) {
             Some(o) => {

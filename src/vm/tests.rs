@@ -3204,3 +3204,55 @@ fn changecg_keeps_createcg_center_tag_and_replaces_from_new_size() {
         "CHANGECG 500,0,0 must not park the CG at the origin"
     );
 }
+
+#[test]
+fn changecg_keeps_draw_order_when_the_source_changes_kind() {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/evt14");
+    let data = GameData::open(&path).unwrap();
+    let assets = Arc::new(Assets::new(data, 2, 64));
+    let mut vm = Vm::new(
+        assets,
+        "ゲームメイン.lsb",
+        Options {
+            screen: (800, 600),
+            cinema_ms: 0.0,
+            text_cps: 0.0,
+            lookahead: 0,
+            trace: false,
+            trace_conds: false,
+            pick: None,
+            show_text: false,
+        },
+    )
+    .unwrap();
+    let back = [
+        "back", "anim.gal", "NORMAL", "#1", "C", "C", "0", "1", "0", "0", "0", "", "1",
+    ]
+    .map(str::to_string);
+    let front = [
+        "front", "anim.gal", "NORMAL", "#1", "C", "C", "0", "1", "0", "0", "0", "", "1",
+    ]
+    .map(str::to_string);
+    vm.system_text_event("mb", "CREATECG", &back);
+    vm.system_text_event("mb", "CREATECG", &front);
+    let to_color = ["back", "$000000", "NORMAL", "1", "0", "0", "0", "", "1"].map(str::to_string);
+    vm.system_text_event("mb", "CHANGECG", &to_color);
+    let to_image = ["back", "anim.gal", "NORMAL", "1", "0", "0", "0", "", "0"].map(str::to_string);
+    vm.system_text_event("mb", "CHANGECG", &to_image);
+    assert!(
+        vm.scene.get("back_2").is_none(),
+        "CHANGECG must not keep the previous visual as back_2"
+    );
+    let order: Vec<_> = vm
+        .scene
+        .draw_order()
+        .into_iter()
+        .map(|object| object.name.as_str())
+        .collect();
+    let back_at = order.iter().position(|name| *name == "back").unwrap();
+    let front_at = order.iter().position(|name| *name == "front").unwrap();
+    assert!(
+        back_at < front_at,
+        "CHANGECG must leave the earlier CG behind the one created after it"
+    );
+}

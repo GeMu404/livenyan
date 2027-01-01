@@ -131,7 +131,7 @@ Dispatch: `system_text_event` en `src/vm/text_hist.rs`. Manual: `docs/livenovel/
 | MESON / MESOFF | `ok` | Visibilidad vía novel system | Solo ONNOTIFY | No hardcodear VISIBLE |
 | WAITPLAY | `ok` | Esperar efecto/obj | `wait_for` + click skip | |
 | PLAYMOVIE / STOPMOVIE | `ok` / `partial` | Vídeo inline | Objeto `ムービー` + ffmpeg | |
-| CREATECG / CHANGECG / DELETECG | `partial` | CG / color / alín | `CREATECG` coloca con X/Y (`script.html` IMAGE; omitido = C). `CHANGECG` no trae X/Y (`CHGIMG`): conserva el TAG del `CREATECG` y recoloca con el tamaño nuevo | Resto **sin verificar** (H7). El TAG y el recentrado salen del manejador de eventos LiveNovel |
+| CREATECG / CHANGECG / DELETECG | `partial` | CG / color / alín | `CREATECG` coloca con X/Y (`script.html` IMAGE; omitido = C). `CHANGECG` no trae X/Y (`CHGIMG`): conserva el TAG del `CREATECG` y recoloca con el tamaño nuevo. `CHGIMG` cambia el archivo de la imagen que ya está en pantalla: `CHANGECG` no recrea el objeto ni lo pasa delante | Resto **sin verificar** (H7). El TAG y el recentrado salen del manejador de eventos LiveNovel |
 | PLAYSND / STOPSND | `ok` | SE/BGM canales | | |
 | TEXTSPD | `ok` / `partial` | TIME ms/char; ABSOLUTE | Override `text_char_ms` | Orden args **no confirmado**; relativo = **I8** |
 | TXSPF / TXSPN / TXSPS | `ok` | Fast / normal / slow | 0 ms / clear+256 / ×3 baseline | **I8** |
