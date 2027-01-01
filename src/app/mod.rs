@@ -838,7 +838,7 @@ pub fn run(
             break;
         }
 
-        // Se mantiene la última escena completa hasta decodificar la capa de imagen de la siguiente (I13).
+        // Se mantiene el cuadro anterior hasta que cada GAL visible ya se puede dibujar (I13).
         let scene_render_started = Instant::now();
         let mut drawn = Vec::new();
         let mut ordered_objects: Vec<Obj> = vm.scene.draw_order().into_iter().cloned().collect();
@@ -895,7 +895,11 @@ pub fn run(
             log::debug!(
                 "present now={now:.1} ready={picture_ready} hold={} anims={anims} lag={lag} steps={vm_steps} jobs={jobs} miss={miss} pending_set={pending_set} queued={queued} uploads={}",
                 !picture_ready,
-                adapter.store.stats.uploads.load(std::sync::atomic::Ordering::Relaxed),
+                adapter
+                    .store
+                    .stats
+                    .uploads
+                    .load(std::sync::atomic::Ordering::Relaxed),
             );
         }
         if picture_ready {

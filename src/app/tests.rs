@@ -3,9 +3,8 @@ use super::{
     edit_key_code, estimated_texture_bytes, gal_animation_frame, image_texture_cache_evictions,
     inferred_mask_group, interpolation_group_key, is_toolbar_visible, menu_content_rows,
     menu_geometry, menu_geometry_with_width, menu_hit, menu_hit_rows, menu_scrollbar_geometry,
-    motion_ignores_host_alpha, picture_present_floor, picture_source_needs_decode,
-    should_interpolate_gal, toolbar_contains, toolbar_hit, toolbar_in_reveal_strip,
-    update_toolbar_open, waits_for_picture,
+    motion_ignores_host_alpha, picture_source_needs_decode, should_interpolate_gal,
+    toolbar_contains, toolbar_hit, toolbar_in_reveal_strip, update_toolbar_open,
 };
 use crate::interpolation::InterpolationMode;
 use crate::lsb::{Prop, expr::Value};
@@ -30,17 +29,7 @@ fn alpha_256_to_511_is_additive() {
 }
 
 #[test]
-fn scene_cut_waits_for_the_picture_not_the_map() {
-    let floor = picture_present_floor([95, 100, 505, 1102]).unwrap();
-    assert_eq!(floor, 95);
-    assert!(waits_for_picture(95, floor));
-    assert!(waits_for_picture(100, floor));
-    assert!(!waits_for_picture(505, floor));
-    assert!(!waits_for_picture(1102, floor));
-}
-
-#[test]
-fn cinema_source_does_not_hold_the_picture_band() {
+fn cinema_source_does_not_hold_the_picture() {
     assert!(picture_source_needs_decode("title.gal"));
     assert!(picture_source_needs_decode("FACE.PNG"));
     assert!(!picture_source_needs_decode("title.lcm"));
@@ -581,8 +570,10 @@ fn adapter_uploads_later_gal_frames_for_scene_animation() {
     let cfg = Config::default();
     vm.update(0.0, 20_000);
     if let Some(logo) = vm.scene.get_mut("logo") {
-        logo.props
-            .insert(crate::lsb::Prop::REPEAT, crate::lsb::expr::Value::Bool(true));
+        logo.props.insert(
+            crate::lsb::Prop::REPEAT,
+            crate::lsb::expr::Value::Bool(true),
+        );
     }
     let mut hashes = Vec::new();
     let mut uploaded = Vec::new();
@@ -731,7 +722,6 @@ fn adapter_uploads_later_gal_frames_for_cinema_animation() {
         while start.elapsed().as_millis() < 2000 {
             gpu.pump_uploads(&adapter.store).unwrap();
             if adapter.store.ready("anim.gal") {
-
                 let (built, _) = adapter.build_frame(
                     &assets,
                     &mut vm,

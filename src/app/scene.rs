@@ -202,18 +202,6 @@ pub(super) fn should_interpolate_gal(
         && object_area >= screen_area / 3.0
 }
 
-/// Prioridades por encima de la imagen de fondo (y lo pegado a ella) no frenan el present.
-/// 32 cubre fondo y clip (p. ej. 95 y 100) y deja fuera overlays y el mapa (500+).
-const PICTURE_PRESENT_BAND: i64 = 32;
-
-pub(super) fn picture_present_floor(priorities: impl IntoIterator<Item = i64>) -> Option<i64> {
-    priorities.into_iter().min()
-}
-
-pub(super) fn waits_for_picture(priority: i64, floor: i64) -> bool {
-    priority <= floor.saturating_add(PICTURE_PRESENT_BAND)
-}
-
 /// Un SOURCE `.lcm` / `.lmt` resuelve por nombre exacto, pero no es imagen.
 /// Esperarlo como GAL deja el present en el cuadro anterior y oculta los botones.
 pub(super) fn picture_source_needs_decode(resolved: &str) -> bool {

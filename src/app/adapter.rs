@@ -2,8 +2,7 @@
 
 use super::Drawn;
 use super::scene::{
-    draw_alpha, gal_animation_frame, motion_ignores_host_alpha, picture_present_floor,
-    picture_source_needs_decode, waits_for_picture,
+    draw_alpha, gal_animation_frame, motion_ignores_host_alpha, picture_source_needs_decode,
 };
 use crate::assets::{Assets, IMAGE_EXTS};
 use crate::config::Config;
@@ -249,7 +248,7 @@ impl Adapter {
                 return true;
             }
             if vm.vfs_image(source).is_some() {
-                return self.store.settled(source) || self.store.state(source) == Ready::Cpu;
+                return self.store.settled(source);
             }
             let Some(name) = assets.data().resolve(source, IMAGE_EXTS) else {
                 return true;
@@ -257,26 +256,8 @@ impl Adapter {
             if !picture_source_needs_decode(&name) {
                 return true;
             }
-            matches!(
-                self.store.state(&name),
-                Ready::Gpu | Ready::Failed | Ready::Cpu
-            )
-        };
-        let picture_floor = picture_present_floor(objects.iter().filter_map(|object| {
-            if !vm.scene.effective_visible(object)
-                || !matches!(
-                    object.kind,
-                    Kind::Image | Kind::Button | Kind::Tile | Kind::Slider
-                )
-            {
-                return None;
-            }
-            let sourced = object_sources(vm, object).iter().any(|s| !s.is_empty());
-            sourced.then_some(object.int(Prop::PRIORITY, 0))
-        }));
-        let in_picture = |priority: i64| match picture_floor {
-            Some(floor) => waits_for_picture(priority, floor),
-            None => true,
+            // Cpu ya tiene tamaño, pero el draw omite el quad si aún no está en GPU.
+            self.store.settled(&name)
         };
         for object in objects {
             if !vm.scene.effective_visible(object) {
@@ -288,16 +269,43 @@ impl Adapter {
             {
                 return false;
             }
-            let sourced_picture = matches!(
-                object.kind,
-                Kind::Image | Kind::Button | Kind::Tile | Kind::Slider | Kind::Particle
-            ) || (object.kind == Kind::Caption
-                && object.cmd == CmdType::CGCaption as u8);
-            if sourced_picture && in_picture(object.int(Prop::PRIORITY, 0)) {
-                for source in object_sources(vm, object) {
-                    if !image_ready(&source) {
+            if let Some(cinema) = vm.cinema(&object.name) {
+                for sprite in cinema.sprites_at(vm.now) {
+                    if !image_ready(&sprite.media) {
                         return false;
                     }
+                }
+            }
+            for source in object_sources(vm, object) {
+                if !image_ready(&source) {
+                    return false;
+                }
+            }
+            for item in &object.text {
+                if let TextItem::Image { source, .. } = item
+                    && !image_ready(source)
+                {
+                    return false;
+                }
+            }
+        }
+        if let Some((name, _)) = vm.modal_menu()
+            && let Some(menu) = vm.scene.get(&name)
+        {
+            for prop in [
+                Prop::BORDERSOURCETL,
+                Prop::BORDERSOURCETC,
+                Prop::BORDERSOURCETR,
+                Prop::BORDERSOURCECL,
+                Prop::BORDERSOURCECC,
+                Prop::BORDERSOURCECR,
+                Prop::BORDERSOURCEBL,
+                Prop::BORDERSOURCEBC,
+                Prop::BORDERSOURCEBR,
+                Prop::CHECKSOURCE,
+            ] {
+                if !image_ready(&menu.str(prop)) {
+                    return false;
                 }
             }
         }
